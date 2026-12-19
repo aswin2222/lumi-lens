@@ -1,0 +1,10 @@
+class: DialectVote
+table: dialect_vote
+serverOnly: true
+fields:
+  wordId: int
+  voterId: UuidValue
+indexes:
+  dialect_vote_idx:
+    fields: wordId, voterId
+    unique: true

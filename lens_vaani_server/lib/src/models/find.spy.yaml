@@ -1,0 +1,20 @@
+### An object someone scanned and kept in their word journal.
+class: Find
+table: find
+serverOnly: true
+fields:
+  ownerId: UuidValue
+  ### Made on the phone, so sending the same find twice saves it once.
+  clientId: UuidValue
+  room: String
+  label: String
+  word: String
+  lang: String
+  photoPath: String
+  createdAt: DateTime
+indexes:
+  find_client_idx:
+    fields: ownerId, clientId
+    unique: true
+  find_room_idx:
+    fields: room, createdAt

@@ -1,0 +1,4 @@
+### Something the phone sent was not acceptable.
+exception: BadInput
+fields:
+  message: String

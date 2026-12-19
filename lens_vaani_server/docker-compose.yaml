@@ -1,0 +1,30 @@
+services:
+  # Development services
+  postgres:
+    image: ghcr.io/serverpod/postgres:16
+    ports:
+      - "8090:5432"
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_DB: lens_vaani
+      POSTGRES_PASSWORD: "Ap7E8MuWC9w6Bk8KiCPpCkkXKnb3t-4q"
+    volumes:
+      - lens_vaani_data:/var/lib/postgresql/data
+
+
+  # Test services
+  postgres_test:
+    image: ghcr.io/serverpod/postgres:16
+    ports:
+      - "9090:5432"
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_DB: lens_vaani_test
+      POSTGRES_PASSWORD: "yKTGK7Vns4G5dB3OgTJPXqkNsDwCNrDy"
+    volumes:
+      - lens_vaani_test_data:/var/lib/postgresql/data
+
+
+volumes:
+  lens_vaani_data:
+  lens_vaani_test_data:

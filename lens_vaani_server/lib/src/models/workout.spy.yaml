@@ -1,0 +1,19 @@
+### One round of exercise in a room.
+class: Workout
+table: workout
+serverOnly: true
+fields:
+  ownerId: UuidValue
+  ### Made on the phone, so each rep updates the same round.
+  clientId: UuidValue
+  room: String
+  exercise: String
+  reps: int
+  score: int
+  startedAt: DateTime
+indexes:
+  workout_client_idx:
+    fields: ownerId, clientId
+    unique: true
+  workout_room_idx:
+    fields: room, startedAt

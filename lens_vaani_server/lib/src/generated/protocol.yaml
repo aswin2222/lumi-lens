@@ -1,0 +1,15 @@
+guest:
+  - login:
+jwtRefresh:
+  - refreshAccessToken:
+dialect:
+  - list:
+  - add:
+  - vote:
+room:
+  - setNickname:
+  - saveWorkout:
+  - shareFind:
+  - photo:
+  - removeFind:
+  - watch:

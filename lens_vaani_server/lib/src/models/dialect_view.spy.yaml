@@ -1,0 +1,7 @@
+class: DialectView
+fields:
+  id: int
+  word: String
+  district: String
+  votes: int
+  voted: bool

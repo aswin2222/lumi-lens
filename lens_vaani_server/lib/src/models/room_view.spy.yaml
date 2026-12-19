@@ -1,0 +1,5 @@
+### Everything a room shows. Sent again each time something changes.
+class: RoomView
+fields:
+  scores: List<ScoreRow>
+  wall: List<WallItem>

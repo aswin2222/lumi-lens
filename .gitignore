@@ -1,0 +1,44 @@
+# Files and directories created by pub
+.dart_tool/
+.packages
+.flutter-plugins
+.flutter-plugins-dependencies
+
+# Pubspec overrides
+pubspec_overrides.yaml
+
+# Build & release artifacts (APKs, Gradle, Xcode)
+build/
+**/build/
+release/*.apk
+release/*.aab
+*.apk
+*.aab
+.gradle/
+**/android/.gradle/
+**/android/local.properties
+
+# Large on-device AI model weights (downloaded or imported at runtime)
+*.litertlm
+*.litertlm.part
+
+# Secrets & signing keys (never commit)
+**/config/passwords.yaml
+*service-account*.json
+*.jks
+*.keystore
+.env
+.env.*
+
+# Agents
+.dart_skills/
+.agents/
+.claude/
+.gemini/
+.cursor/
+.vscode/mcp.json
+.codex/
+.mcp.json
+
+# Serverpod Cloud CLI
+.scloud/

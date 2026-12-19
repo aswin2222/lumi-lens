@@ -1,0 +1,5 @@
+### Tells open leaderboards to refresh.
+class: RoomChanged
+serverOnly: true
+fields:
+  room: String

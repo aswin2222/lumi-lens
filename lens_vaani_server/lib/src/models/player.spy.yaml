@@ -1,0 +1,11 @@
+### Someone using the app. One per guest account.
+class: Player
+table: player
+serverOnly: true
+fields:
+  authUserId: UuidValue
+  nickname: String
+indexes:
+  player_user_idx:
+    fields: authUserId
+    unique: true

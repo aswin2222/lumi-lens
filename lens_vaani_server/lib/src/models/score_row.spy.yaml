@@ -1,0 +1,8 @@
+### One line on the leaderboard.
+class: ScoreRow
+fields:
+  nickname: String
+  points: int
+  reps: int
+  finds: int
+  me: bool

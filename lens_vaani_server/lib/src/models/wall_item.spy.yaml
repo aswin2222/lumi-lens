@@ -1,0 +1,10 @@
+### One photo on the room's shared wall.
+class: WallItem
+fields:
+  id: int
+  nickname: String
+  label: String
+  word: String
+  lang: String
+  createdAt: DateTime
+  mine: bool

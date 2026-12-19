@@ -1,0 +1,14 @@
+### What people call an object in their own district.
+class: DialectWord
+table: dialect_word
+serverOnly: true
+fields:
+  ownerId: UuidValue
+  label: String
+  lang: String
+  word: String
+  district: String
+indexes:
+  dialect_word_idx:
+    fields: label, lang, word, district
+    unique: true
