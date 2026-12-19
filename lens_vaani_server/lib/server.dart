@@ -1,3 +1,6 @@
+import 'dart:io';
+
+import 'package:serverpod/serverpod.dart' show FlutterRoute;
 import 'package:serverpod_auth_idp_server/core.dart';
 import 'package:serverpod_auth_idp_server/providers/anonymous.dart';
 import 'package:serverpod_cloud_storage/serverpod_cloud_storage.dart';
@@ -44,6 +47,12 @@ void run(List<String> args) async {
       fallback: () => DatabaseCloudStorage('public'),
     ),
   );
+
+  // Serve the web portal on port 8082 (https://lensvaani.serverpod.space/).
+  final webDir = Directory('web/app');
+  if (webDir.existsSync()) {
+    pod.webServer.addRoute(FlutterRoute(webDir));
+  }
 
   // Start the server.
   await pod.start();

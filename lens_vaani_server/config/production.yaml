@@ -18,6 +18,13 @@ insightsServer:
   publicPort: 443
   publicScheme: https
 
+# Configuration for the web server.
+webServer:
+  port: 8082
+  publicHost: lensvaani.serverpod.space
+  publicPort: 443
+  publicScheme: https
+
 
 # This is the database setup for your servers. The default for the Google Cloud
 # Engine Terraform configuration is to connect on a private IP address.
