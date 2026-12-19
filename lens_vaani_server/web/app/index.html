@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lens Vaani — Offline AI, FormCoach &amp; VisionGuard</title>
+  <style>
+    :root {
+      --bg: #0f1c1a;
+      --card: #162825;
+      --ink: #fff9f0;
+      --muted: #9eb5b0;
+      --accent: #f4a261;
+      --ok: #34d399;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+      line-height: 1.55;
+    }
+    .wrap { max-width: 880px; margin: 0 auto; padding: 36px 20px 56px; }
+    .badge {
+      display: inline-flex; align-items: center; gap: 8px;
+      background: var(--card); border: 1px solid #28443f;
+      padding: 6px 14px; border-radius: 999px; font-size: 13px; font-weight: 600;
+    }
+    .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--ok); }
+    h1 { font-size: 2.3rem; margin: 16px 0 8px; letter-spacing: -0.02em; }
+    .lead { color: var(--muted); font-size: 1.08rem; max-width: 680px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; margin: 28px 0; }
+    .card {
+      background: var(--card); border: 1px solid #243d38;
+      border-radius: 18px; padding: 18px;
+    }
+    .card h3 { margin: 0 0 6px; font-size: 1.05rem; color: var(--accent); }
+    .card p { margin: 0; color: var(--muted); font-size: 0.94rem; }
+    .cta {
+      display: inline-block; margin-top: 8px; margin-right: 10px;
+      background: var(--accent); color: #12211e; font-weight: 700;
+      padding: 11px 18px; border-radius: 12px; text-decoration: none;
+    }
+    .cta.secondary { background: var(--card); color: var(--ink); border: 1px solid #2f514b; }
+    code { background: #0b1412; padding: 2px 6px; border-radius: 6px; font-size: 0.9em; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="badge"><span class="dot"></span> Serverpod 4.2.0 Cloud Deployment Live</div>
+    <h1>Lens Vaani (Lumi-Lens)</h1>
+    <p class="lead">
+      Offline-first multimodal learning, regional-language workout coaching, and accessible
+      mobility assistance — backed by <strong>Serverpod Cloud</strong>, <strong>PostgreSQL</strong>,
+      <strong>Google ML Kit</strong>, and on-device <strong>Gemma 3 (LiteRT-LM)</strong>.
+    </p>
+
+    <div>
+      <a class="cta" href="https://github.com/aswin2222/lumi-lens" target="_blank" rel="noopener">GitHub Repository</a>
+      <a class="cta secondary" href="https://lensvaani.api.serverpod.space/" target="_blank" rel="noopener">API Endpoint</a>
+    </div>
+
+    <div class="grid">
+      <div class="card">
+        <h3>Scan &amp; Learn</h3>
+        <p>On-device object recognition + Gemma 3 270M/1B explanations translated offline into English, Telugu, Hindi, and Tamil with TTS.</p>
+      </div>
+      <div class="card">
+        <h3>FormCoach</h3>
+        <p>Real-time ML Kit pose tracking for squats and push-ups with 0–100 form scoring, regional voice cues, and live Serverpod room leaderboards.</p>
+      </div>
+      <div class="card">
+        <h3>VisionGuard</h3>
+        <p>Offline mobility assistant for blind and visually impaired users with multi-frame verified obstacle detection, haptic alerts, and auto-torch.</p>
+      </div>
+      <div class="card">
+        <h3>Serverpod Cloud</h3>
+        <p>Guest authentication, private file storage for shared finds, community district dialects, and real-time WebSocket room streams.</p>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>Live Backend Status</h3>
+      <p id="status">Checking <code>https://lensvaani.api.serverpod.space/</code> …</p>
+    </div>
+  </div>
+  <script>
+    fetch('https://lensvaani.api.serverpod.space/')
+      .then(r => {
+        document.getElementById('status').innerHTML =
+          'API Endpoint <code>https://lensvaani.api.serverpod.space/</code> responded with <strong>HTTP ' + r.status + '</strong>.';
+      })
+      .catch(() => {
+        document.getElementById('status').textContent =
+          'Web portal served directly from Serverpod Cloud (port 8082).';
+      });
+  </script>
+</body>
+</html>

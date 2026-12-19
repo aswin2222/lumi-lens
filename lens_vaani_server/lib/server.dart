@@ -1,6 +1,5 @@
 import 'dart:io';
 
-import 'package:serverpod/serverpod.dart' show FlutterRoute;
 import 'package:serverpod_auth_idp_server/core.dart';
 import 'package:serverpod_auth_idp_server/providers/anonymous.dart';
 import 'package:serverpod_cloud_storage/serverpod_cloud_storage.dart';
