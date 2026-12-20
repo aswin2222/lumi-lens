@@ -1,18 +1,17 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'ai/gemma_service.dart';
-import 'ai/gemma_status.dart';
-import 'ai/offline_ai_screen.dart';
-import 'ai/translation_service.dart';
 import 'app_state.dart';
+import 'board_screen.dart';
 import 'brain.dart';
 import 'buddy.dart';
-import 'dialect_sheet.dart';
-import 'phone_brain.dart';
+import 'offline_screen.dart';
 import 'ui.dart';
+import 'word_screen.dart';
 import 'words.dart';
 
-/// Everything this person has scanned, kept on the phone.
+/// Every word this person has found, like cards in a wallet.
 class JournalScreen extends StatefulWidget {
   const JournalScreen({super.key, required this.app, required this.brain, this.gemma});
   final AppState app;
@@ -24,224 +23,142 @@ class JournalScreen extends StatefulWidget {
 }
 
 class _JournalScreenState extends State<JournalScreen> {
-  /// null while unknown.
-  bool? _pack, _voice;
-  bool _getting = false;
-
-  // Look again after coming back from the phone's voice page.
-  late final _back = AppLifecycleListener(onResume: _checkPack);
+  bool _friends = false;
 
   AppState get app => widget.app;
 
   @override
-  void initState() {
-    super.initState();
-    _back;
-    _checkPack();
-  }
-
-  @override
   void dispose() {
-    _back.dispose();
     widget.brain.stop();
     super.dispose();
-  }
-
-  Future<void> _checkPack() async {
-    final brain = widget.brain, l = app.lang;
-    if (brain is! PhoneBrain) return;
-    final pack = await brain.hasPack(l), voice = await brain.hasOfflineVoice(l);
-    if (mounted && l == app.lang) {
-      setState(() {
-        _pack = pack;
-        _voice = voice;
-      });
-    }
-  }
-
-  Future<void> _getPack() async {
-    setState(() => _getting = true);
-    var ok = false;
-    try {
-      ok = await (widget.brain as PhoneBrain).getPack(app.lang);
-    } catch (e) {
-      debugPrint('Language pack: $e');
-    }
-    if (!mounted) return;
-    setState(() => _getting = false);
-    say(context, ok ? W.packsReady[app.lang] : W.failed[app.lang]);
-    await _checkPack();
-  }
-
-  Future<void> _getVoice() async {
-    try {
-      await (widget.brain as PhoneBrain).getVoices();
-    } catch (e) {
-      debugPrint('Voices: $e');
-      if (mounted) say(context, W.noVoice[app.lang]);
-    }
   }
 
   @override
   Widget build(BuildContext context) {
     final l = app.lang;
     return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 12, 16, 0),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          TopBar(W.journal[l], l, (x) {
-            setState(() => _pack = _voice = null);
-            app.setLang(x);
-            _checkPack();
-          }),
-          const SizedBox(height: 12),
-          Row(children: [
-            const Icon(Icons.menu_book_rounded, size: 20, color: muted),
-            Text('  ${app.newWords}', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
-            const SizedBox(width: 20),
-            Icon(Icons.local_fire_department_rounded, size: 22, color: colors.body),
-            Text('  ${app.days}', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+      bottom: false,
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 12, 16, 0),
+          child: Row(children: [
+            Expanded(child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text(W.journal[l], style: heavy(26)))),
+            if (app.days > 0) ...[
+              const SizedBox(width: 8),
+              Pill('${app.days} ${(app.days == 1 ? W.day : W.daysWord)[l]}', icon: Icons.local_fire_department_rounded, color: Hue.sun, on: ink),
+            ],
+            const SizedBox(width: 8),
+            LangPicker(l, app.setLang, light: true),
           ]),
-          if (_pack == false) ...[
-            const SizedBox(height: 12),
-            BigButton(W.packs[l], icon: _getting ? Icons.hourglass_top_rounded : Icons.download_rounded, quiet: true, onTap: _getting ? null : _getPack),
-          ],
-          if (_voice == false) ...[
-            const SizedBox(height: 12),
-            BigButton(W.getVoice[l], icon: Icons.record_voice_over_rounded, quiet: true, onTap: _getVoice),
-          ],
-          if (widget.gemma != null) ...[
-            const SizedBox(height: 12),
-            _offlineAiCard(l, widget.gemma!),
-          ],
-          const SizedBox(height: 12),
-          Expanded(
-            child: app.journal.isEmpty
-                ? Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-                    const Buddy(size: 180),
-                    const SizedBox(height: 16),
-                    Text(W.emptyJournal[l], textAlign: TextAlign.center, style: const TextStyle(fontSize: 18, color: muted)),
-                  ])
-                : ListView.separated(
-                    padding: const EdgeInsets.only(bottom: 24),
-                    itemCount: app.journal.length,
-                    separatorBuilder: (_, _) => const SizedBox(height: 10),
-                    itemBuilder: (_, i) => _card(app.journal[i]),
-                  ),
-          ),
-        ]),
-      ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
+          child: Segments<bool>({
+            false: app.journal.isEmpty ? W.mine[l] : '${W.mine[l]}, ${app.journal.length}',
+            true: W.friendsFound[l],
+          }, _friends, (v) => setState(() => _friends = v)),
+        ),
+        Expanded(child: _friends ? SafeArea(top: false, child: FriendsWords(app: app)) : _mine(l)),
+      ]),
     );
   }
 
-  Widget _offlineAiCard(Lang l, GemmaService gemma) => ListenableBuilder(
-        listenable: gemma,
-        builder: (context, _) {
-          final slot = gemma.modelManager.slot(gemma.activeModelId);
-          final statusText = switch (gemma.state) {
-            GemmaLifecycleState.notInstalled =>
-              'Not installed (${(slot.spec.expectedSizeBytes / (1024 * 1024)).round()} MB)',
-            GemmaLifecycleState.downloading =>
-              'Downloading ${(slot.progress * 100).toStringAsFixed(0)}%',
-            GemmaLifecycleState.paused =>
-              'Paused (${(slot.progress * 100).toStringAsFixed(0)}%)',
-            GemmaLifecycleState.verifying => 'Verifying SHA-256…',
-            GemmaLifecycleState.registering => 'Registering runtime…',
-            GemmaLifecycleState.ready =>
-              gemma.verifiedWorking ? W.offlineAiReady[l] : 'Ready (Run Test)',
-            GemmaLifecycleState.loading => 'Loading…',
-            GemmaLifecycleState.running => 'Running…',
-            GemmaLifecycleState.recoverableError => 'Needs attention (Tap to fix)',
-          };
-          final brain = widget.brain;
-          final translation = brain is PhoneBrain
-              ? brain.translation
-              : OfflineTranslationService();
-          return Material(
-            color: soft,
-            borderRadius: BorderRadius.circular(20),
-            child: InkWell(
-              borderRadius: BorderRadius.circular(20),
-              onTap: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => OfflineAiScreen(
-                    gemma: gemma,
-                    translation: translation,
-                    targetLang: PhoneBrain.toSupportedLang(l),
-                    hasOfflineVoice: () async =>
-                        brain is PhoneBrain && await brain.hasOfflineVoice(l),
-                  ),
-                ),
-              ),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                child: Row(
-                  children: [
-                    Icon(
-                      gemma.verifiedWorking
-                          ? Icons.verified_rounded
-                          : Icons.auto_awesome_rounded,
-                      color: gemma.verifiedWorking ? deep : colors.ink,
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            '${gemma.activeSpec.displayName} • ${gemma.performanceMode.title}',
-                            style: TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w800,
-                              color: colors.ink,
-                            ),
-                          ),
-                          Text(
-                            '$statusText • ${gemma.activeBackend.label}',
-                            style: const TextStyle(fontSize: 13, color: muted),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const Icon(Icons.chevron_right_rounded, color: muted),
-                  ],
-                ),
+  Widget _mine(Lang l) {
+    final offline = Center(
+      child: TextButton.icon(
+        onPressed: () => Navigator.of(context, rootNavigator: true)
+            .push(MaterialPageRoute<void>(builder: (_) => OfflineScreen(app: app, brain: widget.brain, gemma: widget.gemma))),
+        icon: const Icon(Icons.cloud_off_rounded, size: 22),
+        label: Text(W.worksOffline[l]),
+        style: TextButton.styleFrom(
+            foregroundColor: muted, minimumSize: const Size(48, 52), textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+      ),
+    );
+    if (app.journal.isEmpty) {
+      return Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+        const Buddy(size: 190),
+        const SizedBox(height: 16),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 32),
+          child: Text(W.emptyJournal[l], textAlign: TextAlign.center, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w600, color: muted)),
+        ),
+        const SizedBox(height: 12),
+        offline,
+      ]);
+    }
+    final n = app.journal.length;
+    return ListView.builder(
+      padding: EdgeInsets.fromLTRB(20, 0, 20, 16 + MediaQuery.paddingOf(context).bottom),
+      itemCount: n + 1,
+      itemBuilder: (_, i) => i == n
+          ? offline
+          // Each card lies over the lower edge of the one before it.
+          : SizedBox(
+              key: ValueKey(app.journal[i].id),
+              height: i == n - 1 ? 156 : 112,
+              child: OverflowBox(
+                alignment: Alignment.topCenter,
+                minHeight: 148,
+                maxHeight: 148,
+                child: _WordCard(app: app, brain: widget.brain, entry: app.journal[i], color: Hue.all[(n - i) % Hue.all.length]),
               ),
             ),
-          );
-        },
-      );
+    );
+  }
+}
 
-  Widget _card(Entry e) => Material(
-        key: ValueKey(e.id),
-        color: soft,
-        borderRadius: BorderRadius.circular(24),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: () => widget.brain.speak(e.name, e.lang).catchError((Object _) {}),
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Row(children: [
-              ClipRRect(
-                borderRadius: BorderRadius.circular(16),
-                child: Image.file(app.photoOf(e)!,
-                    width: 84, height: 84, fit: BoxFit.cover, errorBuilder: (_, _, _) => const SizedBox.square(dimension: 84)),
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(e.name, style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: colors.ink)),
-                  if (e.label != e.name) Text(e.label, style: const TextStyle(fontSize: 16, color: muted)),
-                  if (e.shared) const Icon(Icons.cloud_done_rounded, size: 18, color: muted),
-                ]),
-              ),
-              IconButton(
-                  tooltip: W.localWords[app.lang],
-                  icon: const Icon(Icons.forum_rounded),
-                  onPressed: () => showDialects(context, app, e.label, e.name)),
-              IconButton(tooltip: 'Delete', icon: const Icon(Icons.delete_outline_rounded), onPressed: () => app.remove(e)),
-            ]),
+class _WordCard extends StatelessWidget {
+  const _WordCard({required this.app, required this.brain, required this.entry, required this.color});
+  final AppState app;
+  final Brain brain;
+  final Entry entry;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) => Press(
+        onTap: () {
+          HapticFeedback.selectionClick();
+          Navigator.of(context, rootNavigator: true)
+              .push(growRoute<void>(context, WordScreen(app: app, brain: brain, entry: entry, color: color), radius: 32));
+        },
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(20, 18, 18, 0),
+          decoration: BoxDecoration(
+            color: color,
+            borderRadius: BorderRadius.circular(32),
+            boxShadow: const [BoxShadow(color: Color(0x1F12302C), blurRadius: 16, offset: Offset(0, -4))],
           ),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                SizedBox(
+                  height: 46,
+                  child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text(entry.name, style: heavy(32, height: 1.25))),
+                ),
+                if (entry.label.toLowerCase() != entry.name.toLowerCase())
+                  Text(entry.label, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: ink)),
+              ]),
+            ),
+            const SizedBox(width: 12),
+            ClipRRect(borderRadius: BorderRadius.circular(20), child: PhotoOf(app, entry, 74)),
+          ]),
         ),
       );
+}
+
+/// The photo of a word, or a quiet box when it is gone.
+class PhotoOf extends StatelessWidget {
+  const PhotoOf(this.app, this.entry, this.size, {super.key});
+  final AppState app;
+  final Entry entry;
+  final double? size;
+
+  @override
+  Widget build(BuildContext context) {
+    final none = Container(width: size, height: size, color: const Color(0x40FFFFFF), child: const Icon(Icons.image_rounded, color: ink));
+    final f = app.photoOf(entry);
+    if (f == null) return none;
+    return Image.file(f,
+        width: size, height: size, fit: BoxFit.cover, cacheWidth: size == null ? null : 240, errorBuilder: (_, _, _) => none);
+  }
 }

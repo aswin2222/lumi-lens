@@ -251,15 +251,15 @@ class GemmaService extends ChangeNotifier {
   final DeviceCapabilityService capabilities;
   final bool? _isSupportedPlatformOverride;
 
-  static const _prefMode = 'ai_performance_mode_v1';
   static const _prefBestBackend = 'ai_preferred_backend_v1';
 
-  AiPerformanceMode performanceMode = AiPerformanceMode.fast;
-  GemmaModelId activeModelId = GemmaModelId.gemma3_270m;
+  final GemmaModelId activeModelId = GemmaModelId.gemma3_1b;
   GemmaLifecycleState state = GemmaLifecycleState.notInstalled;
   GemmaBackend activeBackend = GemmaBackend.unknown;
   PreferredBackend? _preferredBackend;
 
+  bool _initialized = false;
+  Future<void>? _initFuture;
   bool verifiedWorking = false;
   int? lastLoadDurationMs;
   int? lastTtftMs;
@@ -277,13 +277,15 @@ class GemmaService extends ChangeNotifier {
   bool get isSupportedDevice =>
       _isSupportedPlatformOverride ?? (!kIsWeb && Platform.isAndroid);
 
+  bool get isInitialized => _initialized;
+
+  bool get isModelLoaded => _loadedModelId == activeModelId;
+
   GemmaModelSpec get activeSpec => GemmaModelSpec.of(activeModelId);
 
   bool get isModelInstalled => modelManager.slot(activeModelId).isReady;
 
-  bool get isAnyModelInstalled =>
-      modelManager.slot(GemmaModelId.gemma3_270m).isReady ||
-      modelManager.slot(GemmaModelId.gemma3_1b).isReady;
+  bool get isAnyModelInstalled => isModelInstalled;
 
   bool get isGenerating => _generating;
 
@@ -316,75 +318,45 @@ class GemmaService extends ChangeNotifier {
     state = slot.state;
   }
 
+  /// Lazily initializes runtime registration and verifies on-disk model state.
+  /// Safe to call multiple times concurrently; never loads model weights.
   Future<void> init() async {
-    if (!isSupportedDevice) {
-      state = GemmaLifecycleState.recoverableError;
-      _recordError('On-device LiteRT-LM requires an Android ARM64 device.');
-      notifyListeners();
+    if (_initialized) return;
+    final pending = _initFuture;
+    if (pending != null) {
+      await pending;
       return;
     }
 
-    await runtimeManager.ensureInitialized();
-    final prefs = await SharedPreferences.getInstance();
-    final savedMode = prefs.getString(_prefMode);
-    if (savedMode != null) {
-      performanceMode =
-          AiPerformanceMode.values.asNameMap()[savedMode] ?? AiPerformanceMode.fast;
+    final completer = Completer<void>();
+    _initFuture = completer.future;
+    try {
+      if (!isSupportedDevice) {
+        state = GemmaLifecycleState.recoverableError;
+        _recordError('On-device LiteRT-LM requires an Android ARM64 device.');
+        notifyListeners();
+        return;
+      }
+
+      await runtimeManager.ensureInitialized();
+      final prefs = await SharedPreferences.getInstance();
+      final savedBackend = prefs.getString(_prefBestBackend);
+      if (savedBackend == 'cpu') _preferredBackend = PreferredBackend.cpu;
+      if (savedBackend == 'gpu') _preferredBackend = PreferredBackend.gpu;
+
+      await modelManager.refreshAll();
+      lastMetrics = await capabilities.readMetrics();
+      _initialized = true;
+      _syncStateFromSlots();
+      notifyListeners();
+    } finally {
+      _initFuture = null;
+      if (!completer.isCompleted) completer.complete();
     }
-    final savedBackend = prefs.getString(_prefBestBackend);
-    if (savedBackend == 'cpu') _preferredBackend = PreferredBackend.cpu;
-    if (savedBackend == 'gpu') _preferredBackend = PreferredBackend.gpu;
-
-    await modelManager.refreshAll();
-    await _resolveActiveModel();
-    _syncStateFromSlots();
-    notifyListeners();
-  }
-
-  Future<void> setPerformanceMode(AiPerformanceMode mode) async {
-    if (performanceMode == mode) return;
-    performanceMode = mode;
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_prefMode, mode.name);
-
-    final prev = activeModelId;
-    await _resolveActiveModel();
-    if (prev != activeModelId && _loadedModelId != null) {
-      await unloadModel();
-    }
-    _syncStateFromSlots();
-    notifyListeners();
   }
 
   Future<void> _resolveActiveModel() async {
     lastMetrics = await capabilities.readMetrics();
-    final has270m = modelManager.slot(GemmaModelId.gemma3_270m).isReady;
-    final has1b = modelManager.slot(GemmaModelId.gemma3_1b).isReady;
-
-    switch (performanceMode) {
-      case AiPerformanceMode.fast:
-        activeModelId = has270m || !has1b
-            ? GemmaModelId.gemma3_270m
-            : GemmaModelId.gemma3_1b;
-      case AiPerformanceMode.advanced:
-        if (has1b && lastMetrics.canRunAdvanced1B) {
-          activeModelId = GemmaModelId.gemma3_1b;
-        } else if (has270m) {
-          activeModelId = GemmaModelId.gemma3_270m;
-        } else {
-          activeModelId = GemmaModelId.gemma3_1b;
-        }
-      case AiPerformanceMode.automatic:
-        if (!lastMetrics.shouldPreferLightweight && has1b) {
-          activeModelId = GemmaModelId.gemma3_1b;
-        } else if (has270m) {
-          activeModelId = GemmaModelId.gemma3_270m;
-        } else if (has1b) {
-          activeModelId = GemmaModelId.gemma3_1b;
-        } else {
-          activeModelId = GemmaModelId.gemma3_270m;
-        }
-    }
   }
 
   Future<bool> ensureLoaded({PreferredBackend? overrideBackend}) async {
@@ -395,7 +367,9 @@ class GemmaService extends ChangeNotifier {
       return false;
     }
 
+    await init();
     await _resolveActiveModel();
+
     final slot = modelManager.slot(activeModelId);
     if (!slot.fileVerifiedOnDisk) {
       state = slot.state;
@@ -415,6 +389,16 @@ class GemmaService extends ChangeNotifier {
     if (_loadedModelId == activeModelId && overrideBackend == null) {
       state = GemmaLifecycleState.ready;
       return true;
+    }
+
+    if (!lastMetrics.canRunAdvanced1B) {
+      state = GemmaLifecycleState.recoverableError;
+      _recordError(
+        'Insufficient available memory or thermal headroom to load '
+        '${activeSpec.displayName}. Close background apps and try again.',
+      );
+      notifyListeners();
+      return false;
     }
 
     if (_loadedModelId != null && _loadedModelId != activeModelId) {
@@ -541,6 +525,64 @@ class GemmaService extends ChangeNotifier {
       return parsed;
     } catch (e) {
       _recordError('Object inference error: $e');
+      return null;
+    } finally {
+      _generating = false;
+      _syncStateFromSlots();
+      notifyListeners();
+    }
+  }
+
+  /// Runs streaming inference with a structured Scan Q&A system instruction
+  /// and prompt, returning the cleaned answer or null on cancellation/failure.
+  Future<String?> answerWithContext({
+    required String systemInstruction,
+    required String prompt,
+    int? maxOutputTokens,
+    double? temperature,
+    Duration timeout = const Duration(seconds: 30),
+    void Function(String partial)? onToken,
+  }) async {
+    final spec = activeSpec;
+    await init();
+    if (!modelManager.slot(activeModelId).fileVerifiedOnDisk) return null;
+
+    await cancelActiveGeneration();
+    final token = _generationToken;
+    if (!await ensureLoaded() || token != _generationToken) return null;
+
+    _generating = true;
+    state = GemmaLifecycleState.running;
+    notifyListeners();
+
+    final sw = Stopwatch()..start();
+    try {
+      final res = await _runtime.generateText(
+        systemInstruction: systemInstruction,
+        prompt: prompt,
+        maxOutputTokens: maxOutputTokens ?? spec.maxQaOutputTokens,
+        temperature: temperature ?? spec.temperature,
+        timeout: timeout,
+        onToken: onToken == null
+            ? null
+            : (partial) {
+                if (token == _generationToken) {
+                  onToken(GemmaResponseParser.cleanAnswerText(partial));
+                }
+              },
+      );
+      if (token != _generationToken) return null;
+      sw.stop();
+      lastTtftMs = res.ttftMs;
+      lastTokensPerSec = res.tokensPerSec;
+      lastInferenceDurationMs = sw.elapsedMilliseconds;
+
+      final cleaned = GemmaResponseParser.cleanAnswerText(res.text);
+      if (cleaned.isEmpty) return null;
+      verifiedWorking = true;
+      return cleaned;
+    } catch (e) {
+      _recordError('Q&A inference error: $e');
       return null;
     } finally {
       _generating = false;

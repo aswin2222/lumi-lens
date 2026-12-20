@@ -50,4 +50,4 @@ The app is launched from `lens_vaani_flutter/lib/driver.dart`, which starts the 
 
 ## This app
 
-Lens Vaani names objects and coaches squats in English, Telugu, Hindi and Tamil. See README.md for what is where. Sign-in is guests only (`GuestEndpoint`). Object naming, pose detection and speech stay on the phone; the server holds rooms, scores, shared photos and local words. Room changes are sent with `session.messages` and streamed by `RoomEndpoint.watch`.
+Lumi Lens names objects, coaches seven exercises and runs offline gym challenges in English, Telugu, Hindi and Tamil. See README.md for what is where. Sign-in is guests only (`GuestEndpoint`). Object naming, pose detection and speech stay on the phone; the server holds rooms, scores, shared photos and local words. Room changes are sent with `session.messages` and streamed by `RoomEndpoint.watch`.

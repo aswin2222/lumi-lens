@@ -104,7 +104,7 @@ class ModelSlotState {
 }
 
 /// Manages downloading, SAF importing, SHA-256 verification, and runtime
-/// registration for both Gemma 3 270M IT (Fast) and Gemma 3 1B IT Q4 (Advanced).
+/// registration for Gemma 3 1B IT Q4.
 class GemmaModelManager extends ChangeNotifier {
   GemmaModelManager({
     ModelInstallerBridge? installer,
@@ -136,7 +136,6 @@ class GemmaModelManager extends ChangeNotifier {
 
   ModelSlotState slot(GemmaModelId id) => _slots[id]!;
   List<ModelSlotState> get allSlots => [
-        _slots[GemmaModelId.gemma3_270m]!,
         _slots[GemmaModelId.gemma3_1b]!,
       ];
 

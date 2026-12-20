@@ -16,7 +16,7 @@ class GemmaObjectInfo {
     required this.use,
     required this.fact,
     this.source = AiResponseSource.gemmaLive,
-    this.modelId = 'gemma-3-270m-it-q8',
+    this.modelId = 'gemma-3-1b-it-q4',
   });
 
   final String description;
@@ -39,7 +39,7 @@ class GemmaObjectInfo {
         fact: (json['fact'] as String? ?? '').trim(),
         source: AiResponseSource.values.asNameMap()[json['source']] ??
             AiResponseSource.gemmaCached,
-        modelId: (json['modelId'] as String? ?? 'gemma-3-270m-it-q8'),
+        modelId: (json['modelId'] as String? ?? 'gemma-3-1b-it-q4'),
       );
 }
 

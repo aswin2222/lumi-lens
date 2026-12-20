@@ -149,6 +149,14 @@ class VisionGuardMessages {
       VgLang.kn: 'ಮುಂದೆ ಅಡಚಣೆ ಇದೆ. ಬಲಭಾಗ ಕಡಿಮೆ ಅಡಚಣೆಯಿದೆ, ಆದರೆ ಸುರಕ್ಷತೆ ದೃಢಪಟ್ಟಿಲ್ಲ.',
       VgLang.ml: 'മുന്നിൽ തടസ്സമുണ്ട്. வலതുവശത്ത് തടസ്സം കുറവാണ്, പക്ഷേ സുരക്ഷ ഉറപ്പില്ല.',
     },
+    'groundHidden': {
+      VgLang.en: 'Walking surface not in view. Tilt the phone down a little.',
+      VgLang.te: 'నేల కనిపించడం లేదు. ఫోన్‌ను కొంచెం కిందికి వంచండి.',
+      VgLang.hi: 'ज़मीन कैमरे में नहीं है। फ़ोन को थोड़ा नीचे झुकाएं।',
+      VgLang.ta: 'தரை கேமராவில் இல்லை. போனைச் சற்றுக் கீழே சாய்க்கவும்.',
+      VgLang.kn: 'ನೆಲ ಕ್ಯಾಮೆರಾದಲ್ಲಿ ಇಲ್ಲ. ಫೋನ್ ಅನ್ನು ಸ್ವಲ್ಪ ಕೆಳಗೆ ಬಾಗಿಸಿ.',
+      VgLang.ml: 'തറ ക്യാമറയിൽ ഇല്ല. ഫോൺ അൽപ്പം താഴേക്ക് ചരിക്കുക.',
+    },
     'groundLimited': {
       VgLang.en: 'Stop. Unable to assess the walking surface.',
       VgLang.te: 'ఆగండి. నడిచే నేలను అంచనా వేయలేకపోతున్నాము.',

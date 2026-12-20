@@ -1,22 +1,19 @@
 import 'dart:async';
-import 'dart:io';
-import 'dart:math' as math;
 
-import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:google_mlkit_pose_detection/google_mlkit_pose_detection.dart';
 
 import 'app_state.dart';
 import 'brain.dart';
 import 'buddy.dart';
 import 'coach.dart';
-import 'lens_camera.dart';
+import 'figure.dart';
 import 'link.dart';
+import 'pose_camera.dart';
 import 'ui.dart';
 import 'words.dart';
 
-/// Counts squats or push-ups, scores each one and says what to fix.
+/// Pick an exercise and practise alone.
 class CoachScreen extends StatefulWidget {
   const CoachScreen({super.key, required this.app, required this.brain});
   final AppState app;
@@ -27,321 +24,248 @@ class CoachScreen extends StatefulWidget {
 }
 
 class _CoachScreenState extends State<CoachScreen> {
-  final _poses = PoseDetector(options: PoseDetectorOptions());
   Exercise _exercise = Exercise.squat;
-  RepCounter? _round;
-  String _roundId = '';
-  bool _front = true, _busy = false, _speaking = false;
+  final _card = GlobalKey();
+
+  void _practise() => Navigator.of(context, rootNavigator: true)
+      .push(growRoute<void>(_card.currentContext!, RoundScreen(app: widget.app, brain: widget.brain, exercise: _exercise), radius: 36));
+
+  @override
+  Widget build(BuildContext context) {
+    final l = widget.app.lang;
+    return SafeArea(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Padding(padding: const EdgeInsets.fromLTRB(20, 12, 16, 12), child: TopBar(W.coach[l], l, widget.app.setLang)),
+        Expanded(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            child: Press(
+              label: '${exerciseName(_exercise, l)}. ${W.practice[l]}',
+              onTap: _practise,
+              child: AnimatedContainer(
+                key: _card,
+                duration: const Duration(milliseconds: 260),
+                curve: Curves.easeOut,
+                decoration: BoxDecoration(color: hueOf(_exercise), borderRadius: BorderRadius.circular(36)),
+                child: Stack(children: [
+                  Positioned(right: 20, top: 20, child: Figure(_exercise, size: 80)),
+                  Center(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Padding(
+                        padding: const EdgeInsets.all(20),
+                        child: Column(mainAxisSize: MainAxisSize.min, children: [
+                          const Buddy(size: 210),
+                          const SizedBox(height: 8),
+                          AnimatedSwitcher(
+                            duration: const Duration(milliseconds: 180),
+                            child: Text(exerciseName(_exercise, l), key: ValueKey(_exercise), style: heavy(46, height: 1.15)),
+                          ),
+                        ]),
+                      ),
+                    ),
+                  ),
+                ]),
+              ),
+            ),
+          ),
+        ),
+        SizedBox(
+          height: 96,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+            itemCount: Exercise.values.length,
+            separatorBuilder: (_, _) => const SizedBox(width: 10),
+            itemBuilder: (_, i) {
+              final e = Exercise.values[i], on = e == _exercise;
+              return Press(
+                label: exerciseName(e, l),
+                selected: on,
+                onTap: () {
+                  HapticFeedback.selectionClick();
+                  setState(() => _exercise = e);
+                },
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 160),
+                  width: 68,
+                  height: 68,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: hueOf(e),
+                    borderRadius: BorderRadius.circular(22),
+                    border: Border.all(color: ink.withValues(alpha: on ? 1 : 0), width: 4),
+                  ),
+                  child: Figure(e, size: 40),
+                ),
+              );
+            },
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+          child: MainButton.dark(W.practice[l], icon: Icons.play_arrow_rounded, onTap: _practise),
+        ),
+      ]),
+    );
+  }
+}
+
+/// One round alone: the count, the form, and what to fix.
+class RoundScreen extends StatefulWidget {
+  const RoundScreen({super.key, required this.app, required this.brain, required this.exercise});
+  final AppState app;
+  final Brain brain;
+  final Exercise exercise;
+
+  @override
+  State<RoundScreen> createState() => _RoundScreenState();
+}
+
+class _RoundScreenState extends State<RoundScreen> {
+  late final _judge = Judge(widget.exercise);
+  late final _voice = CoachVoice(widget.brain);
+  final _id = Link.newId();
+  bool _front = true, _denied = false;
   Cue? _cue;
-  BuddyMood _mood = BuddyMood.idle;
-  Pose? _pose;
-  Size _picture = const Size(480, 720);
+  BuddyMood _mood = BuddyMood.scanning;
 
   Lang get _lang => widget.app.lang;
 
   @override
+  void initState() {
+    super.initState();
+    unawaited(_voice.say(standText(widget.exercise, _lang), _lang));
+  }
+
+  @override
   void dispose() {
-    unawaited(_poses.close());
-    unawaited(widget.brain.stop());
+    _voice.stop();
     super.dispose();
   }
 
-  void _start() => setState(() {
-        _round = RepCounter(_exercise);
-        _roundId = Link.newId();
-        _cue = null;
-        _mood = BuddyMood.scanning;
-        _say(W.sideways[_lang]);
-      });
-
-  void _stop() {
-    final reps = _round?.reps ?? 0;
-    unawaited(widget.brain.stop());
+  void _body(Skeleton? body, int ms) {
+    final before = (_judge.valid, _judge.tracking), cue = _judge.add(body, ms), a = _judge.attempt;
+    if (cue == null && before == (_judge.valid, _judge.tracking)) return;
     setState(() {
-      _pose = null;
-      _round = null;
-      _mood = reps > 0 ? BuddyMood.found : BuddyMood.idle;
-      _last = reps;
-    });
-  }
-
-  int _last = 0;
-
-  /// Speaks unless something is being said already: late advice is bad advice.
-  Future<void> _say(String text) async {
-    if (_speaking) return;
-    _speaking = true;
-    try {
-      await widget.brain.speak(text, _lang).timeout(const Duration(seconds: 6));
-    } catch (e) {
-      debugPrint('Voice: $e');
-    } finally {
-      _speaking = false;
-    }
-  }
-
-  Future<void> _frame(CameraImage image, CameraController camera) async {
-    if (_busy || !mounted || _round == null) return;
-    _busy = true;
-    try {
-      final input = _toInput(image, camera);
-      if (input == null) return;
-      final found = await _poses.processImage(input);
-      final round = _round;
-      if (!mounted || round == null) return;
-      final pose = found.firstOrNull;
-      final cue = round.add(pose == null ? null : bodyOf(pose));
-      setState(() {
-        _pose = pose;
-        _picture = Size(math.min(image.width, image.height).toDouble(), math.max(image.width, image.height).toDouble());
-        if (cue != null) _cue = cue;
-      });
-      if (cue != null) _react(cue, round);
-    } catch (e) {
-      debugPrint('Pose: $e');
-    } finally {
-      _busy = false;
-    }
-  }
-
-  void _react(Cue cue, RepCounter round) {
-    final isRep = cue != Cue.getInView && cue != Cue.start;
-    if (isRep) {
-      HapticFeedback.mediumImpact();
-      widget.app.link.sendWorkout(_roundId, _exercise.name, round.reps, round.score);
-    }
-    setState(() => _mood = switch (cue) {
-          Cue.great || Cue.good => BuddyMood.found,
-          Cue.getInView => BuddyMood.scanning,
+      if (cue != null) {
+        _cue = cue;
+        _mood = switch (cue) {
+          Cue.good || Cue.great => BuddyMood.found,
+          Cue.lost || Cue.start => BuddyMood.scanning,
           _ => BuddyMood.talking,
-        });
-    // The number first, then advice only when there is something to fix.
-    final advice = cue == Cue.good ? '' : cueText(cue, _lang);
-    unawaited(_say(isRep ? '${round.reps}. $advice' : advice));
-  }
-
-  InputImage? _toInput(CameraImage image, CameraController camera) {
-    final rotation = InputImageRotationValue.fromRawValue(camera.description.sensorOrientation);
-    final format = Platform.isAndroid ? InputImageFormat.nv21 : InputImageFormat.bgra8888;
-    if (rotation == null || image.planes.length != 1) return null;
-    return InputImage.fromBytes(
-      bytes: image.planes.first.bytes,
-      metadata: InputImageMetadata(
-        size: Size(image.width.toDouble(), image.height.toDouble()),
-        rotation: rotation,
-        format: format,
-        bytesPerRow: image.planes.first.bytesPerRow,
-      ),
-    );
+        };
+      }
+    });
+    if (a != null && !widget.exercise.isHold) a.ok ? HapticFeedback.mediumImpact() : HapticFeedback.vibrate();
+    if (cue != null) {
+      final count = a != null && a.ok ? '${_judge.valid}. ' : '';
+      unawaited(_voice.say('$count${cueText(cue, _lang)}', _lang));
+    }
+    // The server knows these two, for the online room.
+    if (a != null && (widget.exercise == Exercise.squat || widget.exercise == Exercise.pushup)) {
+      widget.app.link.sendWorkout(_id, widget.exercise.name, _judge.valid, _judge.form);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final safe = MediaQuery.paddingOf(context), l = _lang, round = _round;
-    if (!widget.app.cameraOn) {
-      return ColoredBox(
-        color: deep,
-        child: SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 12, 16, 24),
-            child: Column(children: [
-              TopBar(W.coach[l], l, widget.app.setLang, light: true),
-              const Spacer(),
-              const Buddy(size: 200),
-              const SizedBox(height: 24),
-              BigButton(W.useCamera[l], icon: Icons.photo_camera_rounded, onTap: () => widget.app.setCamera(true)),
-              const Spacer(),
+    final l = _lang, safe = MediaQuery.paddingOf(context);
+    final wrong = _cue != null && const {Cue.incomplete, Cue.chestUp, Cue.bodyStraight, Cue.elbowStill, Cue.armsAndLegs, Cue.moved}.contains(_cue);
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.light,
+      child: Scaffold(
+        backgroundColor: deep,
+        body: Stack(fit: StackFit.expand, children: [
+          _denied
+              ? NoCamera(text: W.cameraOff[l], button: W.useCamera[l], onTap: () => setState(() => _denied = false))
+              : PoseCamera(front: _front, wrong: wrong, onBody: _body, onDenied: () => setState(() => _denied = true)),
+          Positioned(
+            top: safe.top + 8,
+            left: 22,
+            right: 18,
+            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  BigCount(_judge.valid, label: widget.exercise.isHold ? W.sec[l] : W.reps[l]),
+                  if (_judge.invalid > 0) Pill('${_judge.invalid} ${W.notCounted[l]}', icon: Icons.close_rounded),
+                ]),
+              ),
+              Column(children: [
+                Ring(_judge.form, W.form[l], part: _judge.form / 100),
+                const SizedBox(height: 12),
+                RoundButton(Icons.cameraswitch_rounded,
+                    label: W.flip[l], color: const Color(0xCC0B1F1C), on: Colors.white, onTap: () => setState(() => _front = !_front)),
+              ]),
             ]),
           ),
+          Align(
+            alignment: Alignment.bottomCenter,
+            child: Container(
+              padding: EdgeInsets.fromLTRB(20, 18, 20, 18 + safe.bottom),
+              decoration: const BoxDecoration(color: paper, borderRadius: BorderRadius.vertical(top: Radius.circular(32))),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                Row(children: [
+                  Buddy(mood: _mood, size: 96),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Semantics(
+                      liveRegion: true,
+                      child: AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 160),
+                        layoutBuilder: (now, old) => Stack(alignment: Alignment.centerLeft, children: [...old, ?now]),
+                        child: Text(
+                          _cue == null || _cue == Cue.lost && _judge.valid == 0 ? standText(widget.exercise, l) : cueText(_cue!, l),
+                          key: ValueKey(_cue),
+                          style: heavy(24, height: 1.2),
+                        ),
+                      ),
+                    ),
+                  ),
+                ]),
+                const SizedBox(height: 14),
+                SizedBox(
+                  width: double.infinity,
+                  child: MainButton(W.stopRound[l], icon: Icons.stop_rounded, color: soft, onTap: () => Navigator.of(context).pop()),
+                ),
+              ]),
+            ),
+          ),
+        ]),
+      ),
+    );
+  }
+}
+
+/// A count that can be read from across the room. It jumps when it goes up.
+class BigCount extends StatelessWidget {
+  const BigCount(this.value, {super.key, required this.label, this.size = 150});
+  final int value;
+  final String label;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+        liveRegion: true,
+        label: '$value $label',
+        excludeSemantics: true,
+        child: TweenAnimationBuilder(
+          key: ValueKey(value),
+          tween: Tween(begin: value == 0 || calm(context) ? 1.0 : 1.18, end: 1.0),
+          duration: glideTime,
+          curve: glideCurve,
+          builder: (_, v, child) => Transform.scale(scale: v, alignment: Alignment.centerLeft, child: child),
+          child: Text('$value',
+              textScaler: TextScaler.noScaling,
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: size,
+                height: 1,
+                fontWeight: FontWeight.w800,
+                letterSpacing: -size * .05,
+                fontFeatures: const [FontFeature.tabularFigures()],
+                shadows: const [Shadow(blurRadius: 16, offset: Offset(0, 2), color: Color(0x66000000))],
+              )),
         ),
       );
-    }
-    return Stack(children: [
-      Positioned.fill(
-        child: LensCamera(
-          front: _front,
-          onFrame: _frame,
-          onDenied: () {
-            widget.app.setCamera(false);
-            say(context, W.cameraOff[l]);
-          },
-        ),
-      ),
-      if (_pose != null) Positioned.fill(child: CustomPaint(painter: _Skeleton(_pose!, _picture, _front, _cue))),
-      const Positioned(
-        top: 0,
-        left: 0,
-        right: 0,
-        height: 200,
-        child: IgnorePointer(
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color(0xB3000000), Color(0x00000000)]),
-            ),
-          ),
-        ),
-      ),
-      Positioned(top: safe.top + 12, left: 20, right: 16, child: TopBar(W.coach[l], l, widget.app.setLang, light: true)),
-      if (round != null) ...[
-        Positioned(
-          top: safe.top + 68,
-          left: 20,
-          child: Semantics(
-            liveRegion: true,
-            label: '${round.reps} ${W.reps[l]}',
-            excludeSemantics: true,
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('${round.reps}',
-                  style: const TextStyle(color: Colors.white, fontSize: 104, height: 1, fontWeight: FontWeight.w800, shadows: [Shadow(blurRadius: 16)])),
-              Text('${W.form[l]} ${round.lastScore}',
-                  style: const TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w700, shadows: [Shadow(blurRadius: 8)])),
-            ]),
-          ),
-        ),
-        // How deep this rep is right now.
-        Positioned(
-          top: safe.top + 84,
-          right: 20,
-          width: 16,
-          height: 180,
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(8),
-            child: RotatedBox(
-              quarterTurns: 1,
-              child: LinearProgressIndicator(value: round.depth, color: colors.spark, backgroundColor: const Color(0x66000000)),
-            ),
-          ),
-        ),
-      ],
-      Positioned(
-        left: 16,
-        right: 16,
-        bottom: 16,
-        child: DecoratedBox(
-          decoration: BoxDecoration(color: paper, borderRadius: BorderRadius.circular(32)),
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(mainAxisSize: MainAxisSize.min, children: [
-              Row(children: [
-                Buddy(mood: _mood, size: 92),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    round == null
-                        ? (_last > 0 ? '$_last ${W.reps[l]}' : W.sideways[l])
-                        : (_cue == null ? W.sideways[l] : cueText(_cue!, l)),
-                    style: TextStyle(fontSize: 20, height: 1.3, fontWeight: FontWeight.w700, color: colors.ink),
-                  ),
-                ),
-                if (round == null)
-                  IconButton(
-                    tooltip: 'Front or back camera',
-                    iconSize: 28,
-                    onPressed: () => setState(() => _front = !_front),
-                    icon: const Icon(Icons.cameraswitch_rounded),
-                  ),
-              ]),
-              const SizedBox(height: 12),
-              if (round == null) ...[
-                SegmentedButton<Exercise>(
-                  segments: [
-                    ButtonSegment(value: Exercise.squat, label: Text(W.squats[l])),
-                    ButtonSegment(value: Exercise.pushup, label: Text(W.pushups[l])),
-                  ],
-                  selected: {_exercise},
-                  showSelectedIcon: false,
-                  onSelectionChanged: (s) => setState(() => _exercise = s.first),
-                ),
-                const SizedBox(height: 12),
-              ],
-              SizedBox(
-                width: double.infinity,
-                child: round == null
-                    ? BigButton(W.startRound[l], icon: Icons.play_arrow_rounded, onTap: _start)
-                    : BigButton(W.stopRound[l], icon: Icons.stop_rounded, quiet: true, onTap: _stop),
-              ),
-            ]),
-          ),
-        ),
-      ),
-    ]);
-  }
-}
-
-/// The side of the body the camera sees best.
-Body? bodyOf(Pose pose) {
-  Joint? at(PoseLandmarkType t) {
-    final p = pose.landmarks[t];
-    return p == null ? null : Joint(p.x, p.y, p.likelihood);
-  }
-
-  Body? side(List<PoseLandmarkType> t) {
-    final j = t.map(at).toList();
-    if (j.take(4).any((x) => x == null)) return null;
-    return Body(shoulder: j[0]!, hip: j[1]!, knee: j[2]!, ankle: j[3]!, elbow: j[4], wrist: j[5]);
-  }
-
-  double sure(Body? b) => b == null ? -1 : b.shoulder.sure + b.hip.sure + b.knee.sure + b.ankle.sure;
-  final left = side(const [
-    PoseLandmarkType.leftShoulder, PoseLandmarkType.leftHip, PoseLandmarkType.leftKnee,
-    PoseLandmarkType.leftAnkle, PoseLandmarkType.leftElbow, PoseLandmarkType.leftWrist, //
-  ]);
-  final right = side(const [
-    PoseLandmarkType.rightShoulder, PoseLandmarkType.rightHip, PoseLandmarkType.rightKnee,
-    PoseLandmarkType.rightAnkle, PoseLandmarkType.rightElbow, PoseLandmarkType.rightWrist, //
-  ]);
-  return sure(left) >= sure(right) ? left : right;
-}
-
-class _Skeleton extends CustomPainter {
-  _Skeleton(this.pose, this.picture, this.mirror, this.cue);
-  final Pose pose;
-  final Size picture;
-  final bool mirror;
-  final Cue? cue;
-
-  static const _bones = [
-    (PoseLandmarkType.leftShoulder, PoseLandmarkType.rightShoulder),
-    (PoseLandmarkType.leftHip, PoseLandmarkType.rightHip),
-    (PoseLandmarkType.leftShoulder, PoseLandmarkType.leftHip),
-    (PoseLandmarkType.rightShoulder, PoseLandmarkType.rightHip),
-    (PoseLandmarkType.leftHip, PoseLandmarkType.leftKnee),
-    (PoseLandmarkType.leftKnee, PoseLandmarkType.leftAnkle),
-    (PoseLandmarkType.rightHip, PoseLandmarkType.rightKnee),
-    (PoseLandmarkType.rightKnee, PoseLandmarkType.rightAnkle),
-    (PoseLandmarkType.leftShoulder, PoseLandmarkType.leftElbow),
-    (PoseLandmarkType.leftElbow, PoseLandmarkType.leftWrist),
-    (PoseLandmarkType.rightShoulder, PoseLandmarkType.rightElbow),
-    (PoseLandmarkType.rightElbow, PoseLandmarkType.rightWrist),
-  ];
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final scale = math.max(size.width / picture.width, size.height / picture.height);
-    final dx = (size.width - picture.width * scale) / 2, dy = (size.height - picture.height * scale) / 2;
-    Offset? at(PoseLandmarkType t) {
-      final p = pose.landmarks[t];
-      if (p == null || p.likelihood < .5) return null;
-      final x = p.x * scale + dx;
-      return Offset(mirror ? size.width - x : x, p.y * scale + dy);
-    }
-
-    final fix = cue == Cue.lower || cue == Cue.chestUp || cue == Cue.hipsUp;
-    final line = Paint()
-      ..strokeWidth = 7
-      ..strokeCap = StrokeCap.round
-      ..color = fix ? colors.body : colors.lens;
-    final dot = Paint()..color = Colors.white;
-    for (final (a, b) in _bones) {
-      final p = at(a), q = at(b);
-      if (p == null || q == null) continue;
-      canvas
-        ..drawLine(p, q, line)
-        ..drawCircle(p, 6, dot)
-        ..drawCircle(q, 6, dot);
-    }
-  }
-
-  @override
-  bool shouldRepaint(_Skeleton old) => old.pose != pose || old.cue != cue;
 }

@@ -57,3 +57,8 @@ kotlin {
 flutter {
     source = "../.."
 }
+
+dependencies {
+    // Phone to phone for FitArena.
+    implementation("com.google.android.gms:play-services-nearby:19.3.0")
+}

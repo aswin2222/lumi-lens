@@ -1,30 +1,31 @@
-# The 3-minute demo
+# Lumi Lens: the 3-minute demo
 
-**Before you go on**
-- Two phones, charged, with `release/LensVaani_Gemma3_Offline_AI.apk` installed and both in room `HACK1`.
-- Volume up. Language set to Telugu. In **My words**, download the **language pack**, **offline voice**, and verify **Offline AI (Gemma 3 1B)** shows **Offline AI Ready** via **Run Test**. Then test once in airplane mode.
-- Practise with the objects you will use: mug, water bottle, phone, laptop,
-  keyboard, backpack, pen or banana. Plain background, good light.
-- Mark the floor where the squatter stands: sideways, 2 to 3 metres away.
+**The evening before**
+- Install `LumiLens.apk` on two or three phones. Allow camera, microphone, and "nearby devices" when asked.
+- On each phone open **My words**, then **Works without internet**, and get the words, the voice and Lumi's answers. The answers are a big download, so use Wi-Fi.
+- Turn **Bluetooth and Wi-Fi on** (airplane mode is fine, switch those two back on afterwards). On older phones turn **Location** on too.
+- Play one full challenge on the phones you will really use. Do this first: it is the part that depends most on the phone.
+- Open the app with internet a minute before you start. The online server sleeps and takes about 10 seconds to wake.
 
 | Time | Do | Say |
 |---|---|---|
-| 0:00 | Hold up the phone | "Most learning apps speak English first. Ours speaks your language, and it can see." |
-| 0:20 | Scan a mug, then something from a judge | "The phone names it by itself. The camera is the app." |
-| 0:45 | Hold the microphone and say the Telugu name | "It also checks how you say it." |
-| 1:00 | Tap "Share to room"; show phone 2 | "The photo is in Serverpod storage, and it is already on the other phone." |
-| 1:20 | A judge does 5 squats | "It counts, scores the form and tells you what to fix." |
-| 2:10 | Show the leaderboard on phone 2 | "Serverpod streams every rep live." |
-| 2:30 | Airplane mode, scan again | "Recognition and these words work with no internet." |
-| 2:45 | Close | "Next: more languages and more words from every district." |
+| 0:00 | **Scan**: tap a cup | "Point at anything, and it speaks your language." |
+| 0:25 | Ask Lumi a question | "The answer comes from an AI inside the phone." |
+| 0:45 | Show airplane mode, then **Arena**, **Create room** | "No internet and no server. The phones talk to each other." |
+| 1:00 | Phone 2: **Join**, tap the room | "It found the room by itself." |
+| 1:15 | **Start challenge**, 30 seconds of squats, one judge and you | "Only real repetitions count. Waving your arms does not." |
+| 2:00 | The winner screen, then **History** | "Every phone keeps the result." |
+| 2:20 | **Guard**: start, point at a chair or a person | "For people who cannot see, it says what is in the way." |
+| 2:45 | Close | "Seeing, moving and walking, in your own language." |
 
 **If something goes wrong**
-- Wrong name: move closer, use a plain background and tap the middle of the object.
-- Squats not counted: step back until your head and feet are in view.
-- Room says "No connection": check the internet. It joins again by itself.
+- The room is not found: check Bluetooth, Wi-Fi and Location on both phones, or type the six numbers. If it still fails, turn on one phone's hotspot and connect the others to it.
+- Repetitions are not counted: step back until head and feet are in view, with good light. Stand sideways for squats, push-ups, curls, lunges, sit-ups and planks. Face the phone for jumping jacks.
+- Wrong name for an object: move closer, plain background, tap the middle.
 
 **Be accurate with the judges**
+- The form score is an estimate, not medical advice.
+- VisionGuard is an extra help next to a cane, not a replacement. Never let a blind person walk with it alone in a demo.
+- It finds about 8 of 10 potholes and open manholes in photos it had never seen. It has not been measured on real streets.
 - Say "everyday objects", not "any object".
-- Say "video never leaves the phone". Photos are uploaded only when you share them.
-- Vision uses ML Kit + EfficientNet-Lite2; generative descriptions and Q&A run 100% on-device via Google **Gemma 3 1B IT Q4** (`.litertlm`, LiteRT-LM), translated by ML Kit; connected rooms and leaderboards use **Serverpod**.
-- For airplane-mode Q&A, use the typed question box if the phone's system speech recognizer requires internet.
+- Challenges need no server. Serverpod holds the online room in **My words**: shared photos, local words and scores.

@@ -42,7 +42,15 @@ class MainActivity : FlutterActivity(), SensorEventListener {
         accelSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
     }
 
+    private var nearby: NearbyRadio? = null
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        nearby?.onPermissions(requestCode)
+    }
+
     override fun onDestroy() {
+        nearby?.stop()
         stopVgSensors()
         super.onDestroy()
     }
@@ -113,6 +121,7 @@ class MainActivity : FlutterActivity(), SensorEventListener {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        nearby = NearbyRadio(this, flutterEngine.dartExecutor.binaryMessenger)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "lens_vaani/phone").setMethodCallHandler { call, result ->
             when (call.method) {
                 "getFreeBytes" -> {

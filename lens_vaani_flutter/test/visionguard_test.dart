@@ -188,9 +188,15 @@ void main() {
     await t.pump(const Duration(milliseconds: 100));
 
     expect(find.text('VisionGuard'), findsOneWidget);
-    expect(find.text('Offline Intelligent Mobility Assistant'), findsOneWidget);
-    expect(find.text('Start Assistance'), findsOneWidget);
-    await t.scrollUntilVisible(find.text('Help & Safety Information'), 300);
-    expect(find.text('Help & Safety Information'), findsOneWidget);
+    expect(find.text('Start'), findsOneWidget);
+    await t.tap(find.byIcon(Icons.tune_rounded));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 500));
+    await t.scrollUntilVisible(find.text('Help and safety'), 300, scrollable: find.byType(Scrollable).last);
+    await t.ensureVisible(find.text('Help and safety'));
+    await t.pump();
+    await t.tap(find.text('Help and safety'));
+    await t.pump(const Duration(milliseconds: 500));
+    expect(find.textContaining('cane'), findsWidgets);
   });
 }

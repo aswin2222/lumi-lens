@@ -4,7 +4,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart';
 
+import 'ai/ai_response_controller.dart';
 import 'ai/gemma_response.dart';
+import 'ai/offline_ai_screen.dart';
+import 'ai/scan_context_builder.dart';
+import 'ai/scan_qna_controller.dart';
+import 'ai/translation_service.dart';
 import 'app_state.dart';
 import 'brain.dart';
 import 'buddy.dart';
@@ -13,12 +18,13 @@ import 'dialect_sheet.dart';
 import 'lens_camera.dart';
 import 'link.dart';
 import 'phone_brain.dart';
+import 'romanise.dart';
 import 'ui.dart';
 import 'words.dart';
 
 const _text = {
   Lang.en: (
-    hint: 'Tap something to find out what it is',
+    hint: 'Tap anything',
     looking: 'Looking…',
     hold: 'Hold to ask a question',
     listening: 'Listening…',
@@ -26,7 +32,7 @@ const _text = {
     failed: 'That didn’t work. Tap to try again.',
   ),
   Lang.te: (
-    hint: 'అది ఏమిటో తెలుసుకోవడానికి తాకండి',
+    hint: 'దేన్నైనా తాకండి',
     looking: 'చూస్తున్నాను…',
     hold: 'అడగడానికి నొక్కి పట్టుకోండి',
     listening: 'వింటున్నాను…',
@@ -34,7 +40,7 @@ const _text = {
     failed: 'కుదరలేదు. మళ్లీ ప్రయత్నించండి.',
   ),
   Lang.hi: (
-    hint: 'किसी चीज़ को छूकर जानें कि वह क्या है',
+    hint: 'किसी भी चीज़ को छुएँ',
     looking: 'देख रहा हूँ…',
     hold: 'पूछने के लिए दबाकर रखें',
     listening: 'सुन रहा हूँ…',
@@ -42,7 +48,7 @@ const _text = {
     failed: 'नहीं हो पाया। फिर कोशिश करें।',
   ),
   Lang.ta: (
-    hint: 'அது என்ன என்று அறியத் தொடுங்கள்',
+    hint: 'எதையாவது தொடுங்கள்',
     looking: 'பார்க்கிறேன்…',
     hold: 'கேட்க அழுத்திப் பிடியுங்கள்',
     listening: 'கேட்கிறேன்…',
@@ -88,10 +94,12 @@ class _ScanScreenState extends State<ScanScreen> with SingleTickerProviderStateM
   int _run = 0;
 
   Brain get _brain => widget.brain;
+  ScanQnaController? get _qna => _brain is PhoneBrain ? (_brain as PhoneBrain).qna : null;
 
   @override
   void dispose() {
     _run++;
+    _qna?.closeScanQna();
     _brain.cancelAi();
     _brain.stop();
     _open.dispose();
@@ -184,29 +192,32 @@ class _ScanScreenState extends State<ScanScreen> with SingleTickerProviderStateM
         _mood = BuddyMood.found;
       });
       _slide(1);
+
+      // Record structured visual observation for on-demand Scan Q&A without loading Gemma.
+      final qna = _qna;
+      if (qna != null) {
+        final brain = _brain as PhoneBrain;
+        final baseObs = brain.lastObservation;
+        final viewSize = MediaQuery.sizeOf(context);
+        final pos = ScanObservation.positionFromRect(
+          (centerX: box.center.dx, centerY: box.center.dy),
+          (width: viewSize.width, height: viewSize.height),
+        );
+        unawaited(qna.startNewScan(ScanObservation(
+          primaryLabel: baseObs?.primaryLabel ?? (found.label.isNotEmpty ? found.label : found.name),
+          confidence: baseObs?.confidence,
+          detectedLabels: baseObs?.detectedLabels ?? const [],
+          relativePosition: pos,
+          ocrText: baseObs?.ocrText,
+          description: found.about,
+          fact: found.fact,
+        )));
+      }
+
       if (shot.id != null) {
         final entry = await widget.app.keep(shot.id!, found, shot.jpeg!);
         if (!mounted || run != _run) return;
         setState(() => _entry = entry);
-      }
-
-      final brain = _brain;
-      if (brain is PhoneBrain && (brain.gemma?.isModelInstalled ?? false)) {
-        setState(() {
-          _aiThinking = true;
-          _mood = BuddyMood.thinking;
-        });
-        final enriched = await brain.enrichWithAi(found, _lang);
-        if (!mounted || run != _run) return;
-        setState(() => _aiThinking = false);
-        if (enriched != null) {
-          setState(() => _found = enriched);
-          if (shot.id != null) {
-            final updated = await widget.app.keep(shot.id!, enriched, shot.jpeg!);
-            if (!mounted || run != _run) return;
-            setState(() => _entry = updated);
-          }
-        }
       }
 
       await Future<void>.delayed(const Duration(milliseconds: 700));
@@ -214,38 +225,6 @@ class _ScanScreenState extends State<ScanScreen> with SingleTickerProviderStateM
       final active = _found ?? found;
       setState(() => _mood = BuddyMood.talking);
       await _brain.speak([active.name, if (active.about.isNotEmpty) active.about].join('. '), _lang);
-      if (mounted && run == _run) setState(() => _mood = BuddyMood.idle);
-    } catch (e) {
-      if (mounted && run == _run) setState(() => _aiThinking = false);
-      _fail(run, e);
-    }
-  }
-
-  Future<void> _regenerateAi() async {
-    final found = _found;
-    final shot = _shot;
-    final brain = _brain;
-    if (found == null || shot == null || brain is! PhoneBrain || _aiThinking) return;
-    final run = ++_run;
-    setState(() {
-      _aiThinking = true;
-      _mood = BuddyMood.thinking;
-    });
-    try {
-      await brain.stop();
-      final enriched = await brain.enrichWithAi(found, _lang, forceRefresh: true);
-      if (!mounted || run != _run) return;
-      setState(() => _aiThinking = false);
-      if (enriched != null) {
-        setState(() => _found = enriched);
-        if (shot.id != null && shot.jpeg != null) {
-          final updated = await widget.app.keep(shot.id!, enriched, shot.jpeg!);
-          if (!mounted || run != _run) return;
-          setState(() => _entry = updated);
-        }
-        setState(() => _mood = BuddyMood.talking);
-        await _brain.speak([enriched.name, if (enriched.about.isNotEmpty) enriched.about].join('. '), _lang);
-      }
       if (mounted && run == _run) setState(() => _mood = BuddyMood.idle);
     } catch (e) {
       if (mounted && run == _run) setState(() => _aiThinking = false);
@@ -354,6 +333,7 @@ class _ScanScreenState extends State<ScanScreen> with SingleTickerProviderStateM
     _run++;
     _holding = false;
     _aiThinking = false;
+    unawaited(_qna?.closeScanQna());
     _brain.cancelAi();
     _brain.resetConversation();
     _brain.stop();
@@ -390,7 +370,9 @@ class _ScanScreenState extends State<ScanScreen> with SingleTickerProviderStateM
       body: LayoutBuilder(builder: (context, size) {
         final s = size.biggest;
         final safe = MediaQuery.paddingOf(context);
-        final low = 92 + safe.bottom;
+        // Room for the camera button, until the camera is on.
+        final button = !widget.app.cameraOn && _box == null;
+        final low = (button ? 172 : 96) + safe.bottom;
         final high = (s.height * .45).clamp(320.0, 440.0) + safe.bottom;
         final frame = Rect.fromLTWH(28, safe.top + 84, s.width - 56, s.height * .41 - safe.top - 54);
         final box = _box;
@@ -428,25 +410,10 @@ class _ScanScreenState extends State<ScanScreen> with SingleTickerProviderStateM
             left: 20,
             right: 16,
             child: Row(children: [
-              const Expanded(
-                child: Text('Lens Vaani',
-                    style: TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w800, letterSpacing: -.3)),
-              ),
+              Expanded(child: Text('Lumi Lens', style: heavy(26, color: Colors.white))),
               LangPicker(_lang, _setLang),
             ]),
           ),
-          if (!widget.app.cameraOn && box == null)
-            Positioned(
-              top: safe.top + 84 + frame.height + 16,
-              left: 24,
-              right: 24,
-              child: Center(
-                child: BigButton(W.useCamera[_lang], icon: Icons.photo_camera_rounded, onTap: () {
-                  _close();
-                  widget.app.setCamera(true);
-                }),
-              ),
-            ),
           AnimatedBuilder(
             animation: _open,
             builder: (context, _) {
@@ -476,10 +443,11 @@ class _ScanScreenState extends State<ScanScreen> with SingleTickerProviderStateM
                       _open.value + speed * .2 < .55 ? _close(speed) : _slide(1, speed);
                     },
                     child: DecoratedBox(
-                      decoration: const BoxDecoration(
-                        color: paper,
-                        borderRadius: BorderRadius.vertical(top: Radius.circular(32)),
-                        boxShadow: [BoxShadow(color: Color(0x33000000), blurRadius: 30, offset: Offset(0, -6))],
+                      decoration: BoxDecoration(
+                        // The colour rises with the answer.
+                        color: Color.lerp(paper, Hue.teal, shown),
+                        borderRadius: const BorderRadius.vertical(top: Radius.circular(32)),
+                        boxShadow: const [BoxShadow(color: Color(0x33000000), blurRadius: 30, offset: Offset(0, -6))],
                       ),
                       child: Stack(children: [
                         if (shown < .6)
@@ -487,15 +455,30 @@ class _ScanScreenState extends State<ScanScreen> with SingleTickerProviderStateM
                             top: 0,
                             left: 24,
                             right: 24,
-                            height: 92,
+                            height: low - safe.bottom,
                             child: Opacity(
                               opacity: 1 - shown / .6,
-                              child: Center(
-                                child: _Swap(
-                                  _failed ? _why ?? t.failed : (_mood == BuddyMood.scanning ? t.looking : t.hint),
-                                  style: TextStyle(fontSize: 18, height: 1.3, fontWeight: FontWeight.w600, color: colors.ink),
+                              child: Column(children: [
+                                Expanded(
+                                  child: Center(
+                                    child: _Swap(
+                                      _failed ? _why ?? t.failed : (_mood == BuddyMood.scanning ? t.looking : t.hint),
+                                      style: heavy(_failed ? 18 : 25, height: 1.25),
+                                    ),
+                                  ),
                                 ),
-                              ),
+                                if (button)
+                                  Padding(
+                                    padding: const EdgeInsets.only(bottom: 16),
+                                    child: SizedBox(
+                                      width: double.infinity,
+                                      child: MainButton(W.useCamera[_lang], icon: Icons.photo_camera_rounded, onTap: () {
+                                        _close();
+                                        widget.app.setCamera(true);
+                                      }),
+                                    ),
+                                  ),
+                              ]),
                             ),
                           ),
                         if (shown > .05 && _found != null)
@@ -534,59 +517,89 @@ class _ScanScreenState extends State<ScanScreen> with SingleTickerProviderStateM
   Widget _answerPanel(
       ({String failed, String hint, String hold, String listening, String looking, String thinking}) t, double bottom) {
     final found = _found!;
+    final qna = _qna;
+    if (qna != null) {
+      return ListenableBuilder(
+        listenable: qna,
+        builder: (context, _) => _buildAnswerPanelBody(t, bottom, found, qna),
+      );
+    }
+    return _buildAnswerPanelBody(t, bottom, found, null);
+  }
+
+  Widget _buildAnswerPanelBody(
+    ({String failed, String hint, String hold, String listening, String looking, String thinking}) t,
+    double bottom,
+    Found found,
+    ScanQnaController? qna,
+  ) {
     final listening = _mood == BuddyMood.listening;
-    final hasGemma = _brain is PhoneBrain && ((_brain as PhoneBrain).gemma?.isModelInstalled ?? false);
-    final sourceLabel = switch (found.source) {
-      AiResponseSource.gemmaLive => 'Generated locally by Gemma 3',
-      AiResponseSource.gemmaCached => 'Saved offline AI response',
-      AiResponseSource.builtinFallback => 'Built-in explanation',
+    final sound = romanise(found.name);
+    final under = {if (sound != found.name) sound, if (found.label.toLowerCase() != found.name.toLowerCase()) found.label}.join(' · ');
+    final phase = qna?.response.phase ?? QnaPhase.idle;
+    final qnaBusy = qna?.response.isBusy ?? false;
+    final entries = qna?.session.entries ?? const [];
+    final streaming = qna?.response.streamingText ?? '';
+    final qnaError = qna?.response.errorMessage;
+    final statusLabel = switch (phase) {
+      QnaPhase.loadingModel => 'Loading offline AI…',
+      QnaPhase.understanding => 'Understanding question…',
+      QnaPhase.generating => 'Generating response…',
+      _ => _failed
+          ? _why ?? t.failed
+          : listening
+              ? t.listening
+              : _mood == BuddyMood.thinking
+                  ? t.thinking
+                  : t.hold,
     };
+
     return Padding(
       padding: EdgeInsets.fromLTRB(24, 26, 24, 14 + bottom),
       child: Column(children: [
         // Outside the scrolling part, so the panel can be pulled down by it.
-        SizedBox(
-          width: double.infinity,
-          child: Text(found.name,
-              style: TextStyle(fontSize: 28, height: 1.25, fontWeight: FontWeight.w800, letterSpacing: -.4, color: colors.ink)),
-        ),
-        const SizedBox(height: 4),
+        Row(children: [
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text(found.name, style: heavy(38, height: 1.25))),
+              if (under.isNotEmpty)
+                Text(under, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: ink)),
+            ]),
+          ),
+          const SizedBox(width: 12),
+          RoundButton(Icons.volume_up_rounded,
+              label: '${W.hear[_lang]}: ${found.name}',
+              color: ink,
+              on: Colors.white,
+              size: 60,
+              onTap: () => unawaited(_brain.speak(found.name, _lang).catchError((Object _) {}))),
+        ]),
+        const SizedBox(height: 8),
         Expanded(
           child: SingleChildScrollView(
             controller: _scroll,
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              Row(children: [
-                Text(sourceLabel, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: muted)),
-                if (_aiThinking) ...[
-                  const SizedBox(width: 8),
+              if (qnaBusy)
+                Row(children: [
                   const SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 2)),
-                  const SizedBox(width: 6),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(statusLabel, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: ink)),
+                  ),
                   TextButton(
                     onPressed: () {
                       _run++;
-                      _brain.cancelAi();
-                      setState(() {
-                        _aiThinking = false;
-                        _mood = BuddyMood.idle;
-                      });
+                      unawaited(qna?.cancelGeneration());
+                      setState(() => _mood = BuddyMood.idle);
                     },
                     style: TextButton.styleFrom(minimumSize: Size.zero, padding: const EdgeInsets.symmetric(horizontal: 6)),
-                    child: const Text('Stop', style: TextStyle(fontSize: 12)),
+                    child: const Text('Cancel', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
                   ),
-                ],
-              ]),
+                ]),
               const SizedBox(height: 4),
               if (found.about.isNotEmpty)
-                Text(found.about, style: const TextStyle(fontSize: 17, height: 1.45, color: muted)),
-              if (found.use.isNotEmpty) ...[
-                const SizedBox(height: 6),
-                Text('Use: ${found.use}', style: TextStyle(fontSize: 15, height: 1.4, color: colors.ink)),
-              ],
-              if (found.fact.isNotEmpty && found.source != AiResponseSource.builtinFallback) ...[
-                const SizedBox(height: 6),
-                Text('Fact: ${found.fact}', style: const TextStyle(fontSize: 15, height: 1.4, color: muted)),
-              ],
-              if (_entry != null || hasGemma) ...[
+                Text(found.about, style: const TextStyle(fontSize: 18, height: 1.45, fontWeight: FontWeight.w600, color: ink)),
+              if (_entry != null || (qna != null && entries.isNotEmpty)) ...[
                 const SizedBox(height: 12),
                 Wrap(spacing: 10, runSpacing: 8, children: [
                   if (_entry != null) ...[
@@ -598,26 +611,85 @@ class _ScanScreenState extends State<ScanScreen> with SingleTickerProviderStateM
                     _Chip(W.localWords[_lang], Icons.forum_rounded,
                         () => showDialects(context, widget.app, _entry!.label, _entry!.name)),
                   ],
-                  if (hasGemma && !_aiThinking)
-                    _Chip('Generate Again', Icons.auto_awesome_rounded, _regenerateAi),
+                  if (qna != null && entries.isNotEmpty)
+                    _Chip('Clear chat', Icons.delete_sweep_rounded, () => unawaited(qna.clearConversation())),
                 ]),
               ],
-              if (_question.isNotEmpty) ...[
-                const SizedBox(height: 14),
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                    decoration: BoxDecoration(color: soft, borderRadius: BorderRadius.circular(20)),
-                    child: Text(_question, style: TextStyle(fontSize: 16, height: 1.4, color: colors.ink)),
+              if (qna != null && entries.isNotEmpty) ...[
+                for (final turn in entries) ...[
+                  const SizedBox(height: 14),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                      decoration: BoxDecoration(color: const Color(0x80FFFFFF), borderRadius: BorderRadius.circular(20)),
+                      child: Text(turn.question, style: TextStyle(fontSize: 16, height: 1.4, color: colors.ink)),
+                    ),
                   ),
-                ),
+                  const SizedBox(height: 10),
+                  Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Expanded(
+                      child: Text(turn.answer,
+                          style: TextStyle(fontSize: 18, height: 1.45, fontWeight: FontWeight.w600, color: colors.ink)),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.volume_up_rounded, size: 22),
+                      color: ink,
+                      tooltip: W.hear[_lang],
+                      onPressed: () => unawaited(_brain.speak(turn.answer, _lang).catchError((Object _) {})),
+                    ),
+                  ]),
+                ],
+              ] else ...[
+                if (_question.isNotEmpty) ...[
+                  const SizedBox(height: 14),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                      decoration: BoxDecoration(color: const Color(0x80FFFFFF), borderRadius: BorderRadius.circular(20)),
+                      child: Text(_question, style: TextStyle(fontSize: 16, height: 1.4, color: colors.ink)),
+                    ),
+                  ),
+                ],
+                if (qnaBusy && streaming.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  Text(streaming, style: TextStyle(fontSize: 18, height: 1.45, fontWeight: FontWeight.w600, color: colors.ink)),
+                ] else if (_answer.isNotEmpty && qna == null) ...[
+                  const SizedBox(height: 12),
+                  _Words(_answer,
+                      key: ValueKey('$_run$_answer'),
+                      style: TextStyle(fontSize: 18, height: 1.45, fontWeight: FontWeight.w600, color: colors.ink)),
+                ],
               ],
-              if (_answer.isNotEmpty) ...[
+              if (qna != null && qnaBusy && entries.isNotEmpty && streaming.isNotEmpty) ...[
                 const SizedBox(height: 12),
-                _Words(_answer,
-                    key: ValueKey('$_run$_answer'),
-                    style: TextStyle(fontSize: 18, height: 1.45, fontWeight: FontWeight.w600, color: colors.ink)),
+                Text(streaming, style: TextStyle(fontSize: 18, height: 1.45, fontWeight: FontWeight.w600, color: colors.ink)),
+              ],
+              if (qna != null && phase == QnaPhase.error && qnaError != null) ...[
+                const SizedBox(height: 10),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(color: const Color(0x99FFFFFF), borderRadius: BorderRadius.circular(14)),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(qnaError, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: ink)),
+                    if (!qna.gemma.isModelInstalled) ...[
+                      const SizedBox(height: 6),
+                      TextButton.icon(
+                        onPressed: () => Navigator.of(context, rootNavigator: true).push(MaterialPageRoute<void>(
+                          builder: (_) => OfflineAiScreen(
+                            gemma: qna.gemma,
+                            translation: (_brain as PhoneBrain).translation,
+                            targetLang: PhoneBrain.toSupportedLang(_lang),
+                            hasOfflineVoice: () async => await (_brain as PhoneBrain).hasOfflineVoice(_lang),
+                          ),
+                        )),
+                        icon: const Icon(Icons.download_rounded, size: 18),
+                        label: const Text('Setup Gemma 3 1B IT Q4'),
+                      ),
+                    ],
+                  ]),
+                ),
               ],
             ]),
           ),
@@ -630,34 +702,34 @@ class _ScanScreenState extends State<ScanScreen> with SingleTickerProviderStateM
               textInputAction: TextInputAction.send,
               onSubmitted: _askText,
               decoration: InputDecoration(
-                hintText: 'Type a question…',
+                hintText: W.askLumi[_lang],
+                hintStyle: const TextStyle(color: ink, fontWeight: FontWeight.w700),
                 isDense: true,
                 filled: true,
-                fillColor: soft,
-                contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(20), borderSide: BorderSide.none),
+                fillColor: const Color(0x80FFFFFF),
+                contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 17),
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(28), borderSide: BorderSide.none),
               ),
             ),
           ),
-          const SizedBox(width: 8),
-          IconButton.filled(
-            onPressed: () => _askText(_questionCtrl.text),
-            icon: const Icon(Icons.send_rounded, size: 20),
-            style: IconButton.styleFrom(backgroundColor: colors.ink, foregroundColor: Colors.white),
+          // Only when something is typed, so one button is enough.
+          ValueListenableBuilder(
+            valueListenable: _questionCtrl,
+            builder: (_, v, _) => v.text.trim().isEmpty
+                ? const SizedBox()
+                : Padding(
+                    padding: const EdgeInsets.only(left: 8),
+                    child: RoundButton(Icons.arrow_upward_rounded,
+                        label: W.askLumi[_lang], color: ink, on: Colors.white, size: 52, onTap: () => _askText(_questionCtrl.text)),
+                  ),
           ),
           const SizedBox(width: 8),
           _MicButton(on: listening, label: t.hold, onDown: _listen, onUp: _ask),
         ]),
         const SizedBox(height: 10),
         _Swap(
-          _failed
-              ? _why ?? t.failed
-              : listening
-                  ? t.listening
-                  : _mood == BuddyMood.thinking
-                      ? t.thinking
-                      : t.hold,
-          style: const TextStyle(fontSize: 15, height: 1.3, fontWeight: FontWeight.w600, color: muted),
+          statusLabel,
+          style: const TextStyle(fontSize: 15, height: 1.3, fontWeight: FontWeight.w600, color: ink),
         ),
       ]),
     );
@@ -676,10 +748,10 @@ class _Chip extends StatelessWidget {
         icon: Icon(icon, size: 18),
         label: Text(label),
         style: TextButton.styleFrom(
-          backgroundColor: soft,
-          foregroundColor: colors.ink,
-          disabledForegroundColor: muted,
-          minimumSize: const Size(48, 44),
+          backgroundColor: const Color(0x80FFFFFF),
+          foregroundColor: ink,
+          disabledForegroundColor: ink,
+          minimumSize: const Size(48, 48),
           padding: const EdgeInsets.symmetric(horizontal: 16),
           textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
         ),
@@ -754,10 +826,10 @@ class _MicButton extends StatelessWidget {
               height: 68,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                color: on ? colors.body : colors.ink,
+                color: on ? ink : Hue.orange,
                 boxShadow: [BoxShadow(color: colors.body.withValues(alpha: on ? .35 : 0), spreadRadius: on ? 12 : 0)],
               ),
-              child: Icon(Icons.mic_rounded, color: on ? colors.ink : Colors.white, size: 32),
+              child: Icon(Icons.mic_rounded, color: on ? Colors.white : ink, size: 32),
             ),
           ),
         ),

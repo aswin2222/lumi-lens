@@ -175,28 +175,18 @@ class _OfflineAiScreenState extends State<OfflineAiScreen> {
           return ListView(
             padding: const EdgeInsets.fromLTRB(18, 8, 18, 36),
             children: [
-              _sectionHeader('Performance Mode'),
+              _sectionHeader('Scan Q&A Runtime'),
               _card(
                 child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    for (final mode in AiPerformanceMode.values)
-                      RadioListTile<AiPerformanceMode>(
-                        value: mode,
-                        groupValue: gemma.performanceMode,
-                        dense: true,
-                        contentPadding: EdgeInsets.zero,
-                        title: Text(mode.title, style: TextStyle(fontWeight: FontWeight.w700, color: colors.ink)),
-                        subtitle: Text(mode.subtitle, style: const TextStyle(fontSize: 12, color: muted)),
-                        onChanged: (v) {
-                          if (v != null) unawaited(gemma.setPerformanceMode(v));
-                        },
-                      ),
-                    const Divider(),
                     Row(
                       children: [
                         Expanded(
                           child: Text(
-                            'Active: ${gemma.activeSpec.displayName}\n'
+                            'Model: ${gemma.activeSpec.displayName}\n'
+                            'Quantization: ${gemma.activeSpec.quantization}\n'
+                            'Runtime: ${gemma.runtimeManager.isInitialized ? "LiteRT-LM Ready" : "Lazy (initializes on Q&A)"}\n'
                             'Backend: ${gemma.activeBackend.label} • '
                             'Network: ${_isOnline == null ? "..." : (_isOnline! ? "Online" : "Offline")}',
                             style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: muted),
@@ -205,7 +195,7 @@ class _OfflineAiScreenState extends State<OfflineAiScreen> {
                         if (!gemma.runtimeManager.isInitialized)
                           TextButton(
                             onPressed: gemma.runtimeManager.retryInitialization,
-                            child: const Text('Retry Init'),
+                            child: const Text('Init Runtime'),
                           ),
                       ],
                     ),
@@ -213,7 +203,7 @@ class _OfflineAiScreenState extends State<OfflineAiScreen> {
                 ),
               ),
               const SizedBox(height: 16),
-              _sectionHeader('On-Device Models'),
+              _sectionHeader('Offline AI Model'),
               for (final slot in gemma.modelManager.allSlots) ...[
                 _modelCard(slot),
                 const SizedBox(height: 10),

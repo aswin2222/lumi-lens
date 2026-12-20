@@ -9,23 +9,16 @@ import 'link.dart';
 import 'ui.dart';
 import 'words.dart';
 
-/// The live room: scores, and what everyone has found.
-class BoardScreen extends StatelessWidget {
-  const BoardScreen({super.key, required this.app});
+/// What friends in the same online room have found, live from the server.
+class FriendsWords extends StatelessWidget {
+  const FriendsWords({super.key, required this.app});
   final AppState app;
 
   @override
-  Widget build(BuildContext context) => SafeArea(
-        child: ListenableBuilder(
-          listenable: app.link,
-          builder: (context, _) => Padding(
-            padding: const EdgeInsets.fromLTRB(20, 12, 16, 0),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              TopBar(app.link.joined ? '${W.room[app.lang]} ${app.link.room}' : W.room[app.lang], app.lang, app.setLang),
-              Expanded(child: app.link.joined ? _Room(app) : _Join(app)),
-            ]),
-          ),
-        ),
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: app.link,
+        builder: (context, _) =>
+            Padding(padding: const EdgeInsets.symmetric(horizontal: 20), child: app.link.joined ? _Room(app) : _Join(app)),
       );
 }
 
@@ -74,7 +67,7 @@ class _JoinState extends State<_Join> {
   Widget build(BuildContext context) {
     final l = widget.app.lang;
     InputDecoration deco(String label) => InputDecoration(
-        labelText: label, counterText: '', filled: true, fillColor: soft, border: OutlineInputBorder(borderRadius: BorderRadius.circular(18), borderSide: BorderSide.none));
+        labelText: label, counterText: '', filled: true, fillColor: soft, border: UnderlineInputBorder(borderRadius: BorderRadius.circular(18), borderSide: BorderSide.none));
     return ListView(padding: const EdgeInsets.only(top: 8, bottom: 24), children: [
       const Center(child: Buddy(size: 150)),
       const SizedBox(height: 12),
@@ -90,7 +83,7 @@ class _JoinState extends State<_Join> {
       else
         TextButton(onPressed: () => setState(() => _showServer = true), child: Text(W.server[l])),
       const SizedBox(height: 16),
-      BigButton(W.join[l], icon: Icons.login_rounded, onTap: _join),
+      MainButton(W.join[l], onTap: _join),
     ]);
   }
 }
@@ -109,20 +102,20 @@ class _Room extends StatelessWidget {
     };
     return ListView(padding: const EdgeInsets.only(top: 8, bottom: 24), children: [
       Row(children: [
-        Expanded(child: Text(status ?? '● Live', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: status == null ? const Color(0xFF0B7A6E) : muted))),
+        Expanded(child: Text(status ?? '● ${app.link.room}', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: status == null ? const Color(0xFF0B7A6E) : muted))),
         TextButton(onPressed: app.leave, child: Text(W.leave[l], style: const TextStyle(fontSize: 16))),
       ]),
       if (view != null) ...[
-        if (view.scores.isEmpty)
+        if (view.wall.isEmpty)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 24),
-            child: Text(W.noScores[l], textAlign: TextAlign.center, style: const TextStyle(fontSize: 18, color: muted)),
-          ),
-        for (final (i, s) in view.scores.indexed) _score(i, s),
-        if (view.wall.isNotEmpty) ...[
-          const SizedBox(height: 20),
-          Text(W.wall[l], style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: colors.ink)),
-          const SizedBox(height: 10),
+            child: Column(children: [
+              const Buddy(size: 150),
+              const SizedBox(height: 12),
+              Text(W.emptyJournal[l], textAlign: TextAlign.center, style: const TextStyle(fontSize: 18, color: muted)),
+            ]),
+          )
+        else ...[
           GridView.count(
             crossAxisCount: 2,
             mainAxisSpacing: 12,
@@ -130,8 +123,14 @@ class _Room extends StatelessWidget {
             childAspectRatio: .78,
             shrinkWrap: true,
             physics: const NeverScrollableScrollPhysics(),
-            children: [for (final w in view.wall) _found(context, w)],
+            children: [for (final (i, w) in view.wall.indexed) _found(context, w, Hue.all[i % Hue.all.length])],
           ),
+        ],
+        if (view.scores.isNotEmpty) ...[
+          const SizedBox(height: 24),
+          Text(W.coach[l], style: heavy(22)),
+          const SizedBox(height: 10),
+          for (final (i, s) in view.scores.indexed) _score(i, s),
         ],
       ],
     ]);
@@ -161,11 +160,11 @@ class _Room extends StatelessWidget {
     );
   }
 
-  Widget _found(BuildContext context, WallItem w) => ClipRRect(
+  Widget _found(BuildContext context, WallItem w, Color color) => ClipRRect(
         key: ValueKey(w.id),
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(28),
         child: ColoredBox(
-          color: soft,
+          color: color,
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Expanded(
               child: Stack(fit: StackFit.expand, children: [
@@ -195,7 +194,7 @@ class _Room extends StatelessWidget {
               padding: const EdgeInsets.all(10),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text(w.word, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: colors.ink)),
-                Text(w.nickname, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14, color: muted)),
+                Text(w.nickname, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: ink)),
               ]),
             ),
           ]),

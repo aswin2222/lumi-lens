@@ -11,6 +11,11 @@ class OfflineVoiceGuidanceService {
   final _tts = FlutterTts();
   bool _ready = false;
   bool _speaking = false;
+  bool get isSpeaking => _speaking;
+
+  /// Goes up with each sentence, so an interrupted one never marks the next one
+  /// as finished.
+  int _turn = 0;
   VgPriority? _currentPriority;
 
   final Map<String, int> _lastSpokenAtMs = {};
@@ -61,6 +66,7 @@ class OfflineVoiceGuidanceService {
     required double volume,
     required String dedupeKey,
     int cooldownMs = 2600,
+    bool always = false,
   }) async {
     final now = DateTime.now().millisecondsSinceEpoch;
     final lastKeyMs = _lastSpokenAtMs[dedupeKey] ?? 0;
@@ -71,14 +77,15 @@ class OfflineVoiceGuidanceService {
     final effectiveCooldown = priority == VgPriority.critical
         ? 1600
         : (unchanged ? 8000 : cooldownMs);
-    if (now - lastKeyMs < effectiveCooldown) return;
+    if (!always && now - lastKeyMs < effectiveCooldown) return;
 
     // If speaking, only critical/system messages interrupt lower priority.
     if (_speaking) {
       final cur = _currentPriority ?? VgPriority.general;
       if (priority.index >= cur.index) return;
       await _tts.stop();
-    } else if (priority != VgPriority.critical &&
+    } else if (!always &&
+        priority != VgPriority.critical &&
         priority != VgPriority.system &&
         now - _lastAnySpokenAtMs < 1100) {
       return;
@@ -89,18 +96,22 @@ class OfflineVoiceGuidanceService {
     _lastAnySpokenAtMs = now;
     _speaking = true;
     _currentPriority = priority;
+    final turn = ++_turn;
     try {
       await _ensureReady(rate, volume);
       await _tts.setLanguage(lang.bcpCode);
-      await _tts.speak(text);
+      if (turn == _turn) await _tts.speak(text);
     } catch (_) {
     } finally {
-      _speaking = false;
-      _currentPriority = null;
+      if (turn == _turn) {
+        _speaking = false;
+        _currentPriority = null;
+      }
     }
   }
 
   Future<void> stop() async {
+    _turn++;
     _speaking = false;
     _currentPriority = null;
     try {

@@ -134,8 +134,11 @@ class VgHazardAlert {
     this.proximity = VgProximity.unknown,
     this.confidence = 0,
     this.identityConfidence = 0,
+    this.text,
   });
 
+  /// The exact words to say, when they are not one of the fixed messages.
+  final String? text;
   final String dedupeKey;
   final String messageKey;
   final VgPriority priority;

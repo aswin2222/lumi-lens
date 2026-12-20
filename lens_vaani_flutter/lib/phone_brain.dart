@@ -8,6 +8,8 @@ import 'package:path_provider/path_provider.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 
 import 'ai/gemma_service.dart';
+import 'ai/scan_context_builder.dart';
+import 'ai/scan_qna_controller.dart';
 import 'ai/translation_service.dart';
 import 'brain.dart';
 import 'objects.dart';
@@ -22,10 +24,16 @@ class NoMicrophone implements Exception {}
 /// Uses ML Kit for vision/translation and Gemma 3 (LiteRT-LM) when installed.
 class PhoneBrain implements Brain {
   PhoneBrain({this.gemma, OfflineTranslationService? translation})
-      : translation = translation ?? OfflineTranslationService();
+      : translation = translation ?? OfflineTranslationService() {
+    if (gemma != null) {
+      qna = ScanQnaController(gemma: gemma!, translation: this.translation);
+    }
+  }
 
   final GemmaService? gemma;
   final OfflineTranslationService translation;
+  late final ScanQnaController? qna;
+  ScanObservation? lastObservation;
   final _tts = FlutterTts();
   final _speech = SpeechToText();
   final _base = ImageLabeler(options: ImageLabelerOptions(confidenceThreshold: .6));
@@ -33,7 +41,6 @@ class PhoneBrain implements Brain {
   Future<void>? _ttsReady;
   String _heard = '';
   bool _holding = false;
-  final List<({String question, String answer})> _qaHistory = [];
 
   Future<ImageLabeler> _objectLabeler() async {
     if (_objects != null) return _objects!;
@@ -51,22 +58,61 @@ class PhoneBrain implements Brain {
   Future<Found> identify(Shot shot, Lang lang) async {
     if (shot.jpeg == null) {
       await Future<void>.delayed(const Duration(milliseconds: 900));
-      return _known(shelf[shot.demoId ?? 0], lang);
+      final found = _known(shelf[shot.demoId ?? 0], lang);
+      lastObservation = ScanObservation(
+        primaryLabel: found.label.isNotEmpty ? found.label : found.name,
+        description: found.about,
+        fact: found.fact,
+      );
+      return found;
     }
     final file = File('${(await getTemporaryDirectory()).path}/scan.jpg');
     await file.writeAsBytes(shot.jpeg!, flush: true);
     final input = InputImage.fromFilePath(file.path);
     final labels = await (await _objectLabeler()).processImage(input);
+    final detected = labels
+        .map((l) => DetectedLabel(label: l.label, confidence: l.confidence))
+        .toList()
+      ..sort((a, b) => b.confidence.compareTo(a.confidence));
     final guess = bestGuess({for (final l in labels) l.label: l.confidence});
-    if (guess.known != null) return _known(guess.known!, lang);
-    if (guess.label != null) return _other(guess.label!, lang);
+    if (guess.known != null) {
+      final found = _known(guess.known!, lang);
+      lastObservation = ScanObservation(
+        primaryLabel: found.label.isNotEmpty ? found.label : found.name,
+        confidence: detected.isNotEmpty ? detected.first.confidence : null,
+        detectedLabels: detected,
+        description: found.about,
+        fact: found.fact,
+      );
+      return found;
+    }
+    if (guess.label != null) {
+      final found = await _other(guess.label!, lang);
+      final match = detected.where((d) => d.label == guess.label).firstOrNull;
+      lastObservation = ScanObservation(
+        primaryLabel: found.label.isNotEmpty ? found.label : found.name,
+        confidence: match?.confidence,
+        detectedLabels: detected,
+      );
+      return found;
+    }
     // People, food, flowers and places are not in the object model.
     final wide = await _base.processImage(input);
     if (wide.isEmpty) throw NotSure();
     wide.sort((a, b) => b.confidence.compareTo(a.confidence));
     final label = wide.first.label;
     final known = knownByLabel[label.toLowerCase()];
-    return known == null ? _other(label, lang) : _known(known, lang);
+    final found = known == null ? await _other(label, lang) : _known(known, lang);
+    lastObservation = ScanObservation(
+      primaryLabel: found.label.isNotEmpty ? found.label : found.name,
+      confidence: wide.first.confidence,
+      detectedLabels: wide
+          .map((w) => DetectedLabel(label: w.label, confidence: w.confidence))
+          .toList(),
+      description: found.about,
+      fact: found.fact,
+    );
+    return found;
   }
 
   Found _known(Known k, Lang lang) {
@@ -180,36 +226,40 @@ class PhoneBrain implements Brain {
 
   @override
   Future<void> cancelAi() async {
-    await gemma?.cancelActiveGeneration();
+    await qna?.cancelGeneration();
   }
 
   @override
   void resetConversation() {
-    _qaHistory.clear();
+    if (qna != null) {
+      qna!.session.clearConversation();
+      qna!.response.reset();
+    }
   }
 
   @override
   Future<String> answer(Shot shot, String question, Lang lang, Found found) async {
     if (soundsLike(question, found.name)) return _praise[lang]!;
-    final service = gemma;
-    if (service != null && service.isModelInstalled) {
-      final englishQuestion = lang == Lang.en
-          ? question
-          : await translateOffline(question, from: lang, to: Lang.en);
-      final englishAnswer = await service.answerQuestion(
-        objectLabel: found.label.isNotEmpty ? found.label : found.name,
-        description: found.about,
-        use: found.use,
-        fact: found.fact,
-        history: _qaHistory,
-        question: englishQuestion,
+    final controller = qna;
+    if (controller != null) {
+      if (!controller.session.hasActiveSession) {
+        final obs = lastObservation ??
+            ScanObservation(
+              primaryLabel: found.label.isNotEmpty ? found.label : found.name,
+              description: found.about,
+              fact: found.fact,
+            );
+        await controller.startNewScan(obs);
+      }
+      final res = await controller.askQuestion(
+        rawQuestion: question,
+        appLang: lang,
+        displayObjectName: found.name,
+        isEcho: soundsLike,
       );
-      if (englishAnswer != null && englishAnswer.isNotEmpty) {
-        _qaHistory.add((question: englishQuestion, answer: englishAnswer));
-        if (_qaHistory.length > 4) _qaHistory.removeAt(0);
-        return lang == Lang.en
-            ? englishAnswer
-            : await translateOffline(englishAnswer, from: Lang.en, to: lang);
+      if (res.isSuccess) return res.answer!;
+      if (res.errorMessage != null && res.errorMessage!.isNotEmpty) {
+        return res.errorMessage!;
       }
     }
     if (found.fact.isNotEmpty) return found.fact;

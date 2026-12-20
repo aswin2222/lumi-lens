@@ -8,7 +8,11 @@ import 'package:google_mlkit_object_detection/google_mlkit_object_detection.dart
 
 import '../ai/device_capabilities.dart';
 import 'ambient_light_service.dart';
+import 'guard_bridge.dart';
+import 'guard_eyes.dart';
+import 'guard_rules.dart';
 import 'haptic_feedback_service.dart';
+import 'guard_words.dart';
 import 'hazard_assessment_service.dart';
 import 'object_detection_service.dart';
 import 'offline_voice_guidance_service.dart';
@@ -66,6 +70,29 @@ class VisionGuardController extends ChangeNotifier {
   int _sensorOrientation = 90;
 
   bool _starting = false;
+  bool get starting => _starting;
+
+  /// The trained models. Null when they could not start on this phone; then the
+  /// ML Kit detector below is used, which knows no potholes or stairs.
+  Eyes? _eyes;
+  Watcher _watcher = Watcher();
+
+  /// What was last said, until it is old.
+  VgHazardAlert? current;
+  int _currentAtMs = 0;
+
+  /// Goes up with every start and stop, so a slow start never opens the camera
+  /// after the person has already left.
+  int _session = 0;
+  Timer? _watchdog;
+  int _lastGoodMs = 0;
+  bool _disposed = false;
+
+  @override
+  void notifyListeners() {
+    if (!_disposed) super.notifyListeners();
+  }
+
   bool _processingFrame = false;
   int _lastProcessedAtMs = 0;
   int _frameCountWindow = 0;
@@ -111,6 +138,9 @@ class VisionGuardController extends ChangeNotifier {
     if (_starting || state == VgState.running) return;
     if (state == VgState.paused && _camera != null && _camera!.value.isInitialized) {
       state = VgState.running;
+      _lastGoodMs = DateTime.now().millisecondsSinceEpoch;
+      _watcher = Watcher();
+      current = null;
       statusBanner = VisionGuardMessages.get('started', settings.lang);
       notifyListeners();
       unawaited(voice.announceKey(
@@ -123,13 +153,24 @@ class VisionGuardController extends ChangeNotifier {
       return;
     }
 
+    final session = ++_session;
+    bool left() => session != _session;
+    current = null;
+    _watcher = Watcher();
     _starting = true;
-    statusBanner = 'Starting camera…';
+    statusBanner = guardWord('starting', settings.lang);
     lastError = null;
     notifyListeners();
 
     try {
-      await _objectDetector.ensureInitialized();
+      try {
+        final eyes = await Eyes.open();
+        if (left()) return eyes.close();
+        _eyes = eyes;
+      } catch (e) {
+        _recordError('Trained models did not start: $e');
+        await _objectDetector.ensureInitialized();
+      }
       final all = await availableCameras();
       final rear = all
           .where((c) => c.lensDirection == CameraLensDirection.back)
@@ -168,6 +209,7 @@ class VisionGuardController extends ChangeNotifier {
       );
       await ctrl.initialize();
       await ctrl.lockCaptureOrientation(DeviceOrientation.portraitUp);
+      if (left()) return await ctrl.dispose();
 
       _camera = ctrl;
       _ambientLight.reset();
@@ -180,7 +222,11 @@ class VisionGuardController extends ChangeNotifier {
       } catch (_) {}
 
       await ctrl.startImageStream(_onCameraFrame);
+      if (left()) return;
       state = VgState.running;
+      _lastGoodMs = DateTime.now().millisecondsSinceEpoch;
+      _watchdog?.cancel();
+      _watchdog = Timer.periodic(const Duration(seconds: 1), (_) => _checkAlive());
       statusBanner = VisionGuardMessages.get('started', settings.lang);
       notifyListeners();
 
@@ -192,6 +238,7 @@ class VisionGuardController extends ChangeNotifier {
         volume: settings.speechVolume,
       ));
     } catch (e) {
+      if (left()) return;
       state = VgState.unavailable;
       _recordError('Camera start failed: $e');
       statusBanner = VisionGuardMessages.get('unavailable', settings.lang);
@@ -209,14 +256,44 @@ class VisionGuardController extends ChangeNotifier {
         volume: settings.speechVolume,
       );
     } finally {
-      _starting = false;
+      if (!left()) _starting = false;
       notifyListeners();
     }
+  }
+
+  /// Nothing was understood for some seconds. Say so and stop, because silence
+  /// would sound like "nothing is there".
+  Future<void> _checkAlive() async {
+    if (state != VgState.running) return;
+    if (DateTime.now().millisecondsSinceEpoch - _lastGoodMs < 7000) return;
+    _recordError('No camera picture was understood for 7 seconds.');
+    await stop(silent: true);
+    state = VgState.unavailable;
+    statusBanner = VisionGuardMessages.get('unavailable', settings.lang);
+    notifyListeners();
+    unawaited(haptics.trigger(VgVibrationPattern.unavailable,
+        enabled: settings.vibrationEnabled, priority: VgPriority.critical));
+    unawaited(voice.announceKey('unavailable',
+        lang: settings.lang, priority: VgPriority.critical, rate: settings.speechRate, volume: settings.speechVolume));
+  }
+
+  /// Says the last message again.
+  Future<void> repeat() async {
+    await voice.stop();
+    await voice.announceText(statusBanner,
+        lang: settings.lang,
+        priority: VgPriority.high,
+        rate: settings.speechRate,
+        volume: settings.speechVolume,
+        dedupeKey: 'repeat',
+        always: true);
   }
 
   Future<void> pause() async {
     if (state != VgState.running) return;
     state = VgState.paused;
+    current = null;
+    obstacles = const [];
     await _flashlight.turnOff(_camera);
     await voice.stop();
     await haptics.stop();
@@ -232,7 +309,13 @@ class VisionGuardController extends ChangeNotifier {
   }
 
   Future<void> stop({bool silent = false}) async {
+    _session++;
+    _starting = false;
+    _watchdog?.cancel();
     state = VgState.stopped;
+    current = null;
+    _eyes?.close();
+    _eyes = null;
     obstacles = const [];
     surfaceHazards = const [];
     activeAlerts = const [];
@@ -354,6 +437,15 @@ class VisionGuardController extends ChangeNotifier {
         ));
       }
 
+      final eyes = _eyes;
+      if (eyes != null) {
+        final look = await eyes.look(image, _sensorOrientation ~/ 90);
+        if (state != VgState.running || eyes != _eyes) return;
+        sw.stop();
+        _useLook(look, image, startedAtMs, sw.elapsedMilliseconds, pitchDeg, lightReading);
+        return;
+      }
+
       // Build ML Kit InputImage.
       final rotation = InputImageRotationValue.fromRawValue(_sensorOrientation) ??
           InputImageRotation.rotation90deg;
@@ -418,7 +510,7 @@ class VisionGuardController extends ChangeNotifier {
       final top = alerts.isNotEmpty ? alerts.first : null;
       final spokenMsg = top != null
           ? VisionGuardMessages.get(top.messageKey, settings.lang)
-          : 'Monitoring surroundings…';
+          : guardWord('monitoring', settings.lang);
 
       if (top != null) {
         statusBanner = spokenMsg;
@@ -437,7 +529,7 @@ class VisionGuardController extends ChangeNotifier {
           cooldownMs: settings.cooldownMs,
         ));
       } else {
-        statusBanner = 'Monitoring surroundings…';
+        statusBanner = guardWord('monitoring', settings.lang);
       }
 
       sw.stop();
@@ -486,12 +578,83 @@ class VisionGuardController extends ChangeNotifier {
         suppressedDetections: suppressed.take(4).toList(),
         recentErrors: List.unmodifiable(_recentErrors),
       );
+      _lastGoodMs = DateTime.now().millisecondsSinceEpoch;
+      current = top;
       notifyListeners();
     } catch (e) {
       _recordError('Frame error: $e');
     } finally {
       _processingFrame = false;
     }
+  }
+
+  void _useLook(Look look, CameraImage image, int startedAtMs, int tookMs, double? pitchDeg, AmbientLightReading light) {
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    _lastGoodMs = nowMs;
+    final badAngle = pitchDeg != null && (pitchDeg > 42 || pitchDeg < -82);
+    _watcher.often = settings.cooldownMs >= 4000
+        ? Often.less
+        : (settings.cooldownMs <= 1500 ? Often.more : Often.normal);
+    final found = _watcher.add(look, Duration(milliseconds: nowMs), badAngle: badAngle, talking: voice.isSpeaking);
+
+    obstacles = obstaclesFrom(look);
+    if (found != null) {
+      final alert = hazardFrom(found, settings.lang);
+      current = alert;
+      _currentAtMs = nowMs;
+      activeAlerts = [alert];
+      statusBanner = alert.text!;
+      unawaited(haptics.trigger(alert.vibration, enabled: settings.vibrationEnabled, priority: alert.priority));
+      unawaited(voice.announceText(
+        alert.text!,
+        lang: settings.lang,
+        priority: alert.priority,
+        rate: settings.speechRate,
+        volume: settings.speechVolume,
+        dedupeKey: alert.dedupeKey,
+        always: true,
+      ));
+    } else if (_watcher.trouble == null && nowMs - _currentAtMs > 7000) {
+      // Old news. Only "monitoring" takes its place, never "clear".
+      current = null;
+      activeAlerts = const [];
+      statusBanner = guardWord('monitoring', settings.lang);
+    }
+
+    _frameCountWindow++;
+    final window = startedAtMs - _fpsWindowStartMs;
+    if (window >= 1000) {
+      _measuredFps = _frameCountWindow * 1000.0 / window;
+      _frameCountWindow = 0;
+      _fpsWindowStartMs = startedAtMs;
+    }
+    diagnostics = VgDiagnosticsSnapshot(
+      cameraStatus: 'Streaming (${image.width}x${image.height})',
+      modelInitStatus: 'Initialized',
+      activeCvModel: 'EfficientDet-Lite0, DeepLab v3 and the hole model',
+      modelSizeLabel: 'Bundled (8.2 MB)',
+      activeBackend: 'CPU (LiteRT)',
+      inferenceLatencyMs: tookMs,
+      processedFps: _measuredFps,
+      detectedObjectCount: obstacles.length,
+      surfaceStatus: 'Potholes, manholes, stairs and water: on',
+      orientationLabel: badAngle ? 'Unsuitable (${pitchDeg.toStringAsFixed(0)}°)' : 'Portrait upright',
+      ambientBrightnessLabel:
+          'Luma ${light.meanLuma.toStringAsFixed(0)}${light.lux != null ? " • ${light.lux!.toStringAsFixed(0)} lux" : ""}',
+      flashlightStatus: _flashlight.isOn
+          ? 'On (${settings.flashMode.label})'
+          : (hardwareCaps.hasFlash ? 'Off' : 'Unavailable'),
+      offlineVoiceAvailable: diagnostics.offlineVoiceAvailable,
+      memoryMb: _lastDeviceMetrics.pssMb,
+      thermalLabel: _lastDeviceMetrics.thermalLabel,
+      selectedObject: current?.detectedObject.isNotEmpty == true ? current!.detectedObject : '-',
+      selectedDirection: current?.zone?.name ?? '-',
+      selectedRiskLevel: current?.riskLevel.label ?? 'Normal awareness',
+      selectedVoiceMessage: statusBanner,
+      selectedReason: current?.reason ?? '-',
+      recentErrors: List.unmodifiable(_recentErrors),
+    );
+    notifyListeners();
   }
 
   /// Runs an offline synthetic-buffer benchmark for diagnostics when camera is idle.
@@ -513,6 +676,7 @@ class VisionGuardController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
     unawaited(stop(silent: true));
     super.dispose();
   }

@@ -34,7 +34,9 @@ class VisionGuardSettingsService extends ChangeNotifier {
             VgPerformanceMode.balanced;
     flashMode = VgFlashMode.values.asNameMap()[p.getString(_kFlash)] ??
         VgFlashMode.automatic;
-    lang = VgLang.values.asNameMap()[p.getString(_kLang)] ?? VgLang.en;
+    // Until someone chooses here, use the language of the rest of the app.
+    final names = VgLang.values.asNameMap();
+    lang = names[p.getString(_kLang)] ?? names[p.getString('lang')] ?? VgLang.en;
     speechRate = p.getDouble(_kRate) ?? 0.52;
     speechVolume = p.getDouble(_kVol) ?? 1.0;
     vibrationEnabled = p.getBool(_kVib) ?? true;
@@ -83,6 +85,12 @@ class VisionGuardSettingsService extends ChangeNotifier {
   Future<void> setShowOverlays(bool on) async {
     showOverlays = on;
     await _prefs?.setBool(_kOverlay, on);
+    notifyListeners();
+  }
+
+  Future<void> setCooldownMs(int ms) async {
+    cooldownMs = ms;
+    await _prefs?.setInt(_kCooldown, ms);
     notifyListeners();
   }
 

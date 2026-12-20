@@ -7,6 +7,9 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'ai/gemma_response.dart';
+import 'arena/arena.dart';
+import 'arena/radio.dart';
+import 'arena/records.dart';
 import 'brain.dart';
 import 'link.dart';
 
@@ -88,6 +91,20 @@ class AppState extends ChangeNotifier {
   String nickname = '', room = '', server = defaultServer;
   final List<Entry> journal = [];
 
+  /// Finished challenges, and the room between phones. Neither needs internet.
+  final Records records = Records();
+  String playerId = Link.newId();
+  Arena? _arena;
+  Arena get arena => _arena ??= Arena(
+        radio: AllRadios([WifiRadio(), if (Platform.isAndroid) NearbyRadio()]),
+        records: records,
+        newId: Link.newId,
+      )
+        ..pid = playerId
+        ..name = nickname;
+  @visibleForTesting
+  set arena(Arena a) => _arena = a;
+
   int get newWords => {for (final e in journal) e.label}.length;
   int get days => streak(journal.map((e) => e.time), DateTime.now());
 
@@ -98,7 +115,11 @@ class AppState extends ChangeNotifier {
     nickname = p.getString('nickname') ?? '';
     room = p.getString('room') ?? '';
     server = p.getString('server') ?? defaultServer;
-    _dir = await Directory('${(await getApplicationDocumentsDirectory()).path}/journal').create(recursive: true);
+    playerId = p.getString('player') ?? playerId;
+    unawaited(p.setString('player', playerId));
+    final docs = (await getApplicationDocumentsDirectory()).path;
+    _dir = await Directory('$docs/journal').create(recursive: true);
+    unawaited(records.load(Directory('$docs/challenges')).catchError((Object e) => debugPrint('Challenges: $e')));
     try {
       final list = jsonDecode(p.getString('journal') ?? '[]') as List;
       journal.addAll(list.map((e) => Entry.fromJson(e as Map<String, dynamic>)));
@@ -114,6 +135,13 @@ class AppState extends ChangeNotifier {
   void setLang(Lang l) {
     lang = l;
     _prefs?.setString('lang', l.name);
+    notifyListeners();
+  }
+
+  void setName(String name) {
+    nickname = name.trim();
+    _arena?.name = nickname;
+    _prefs?.setString('nickname', nickname);
     notifyListeners();
   }
 

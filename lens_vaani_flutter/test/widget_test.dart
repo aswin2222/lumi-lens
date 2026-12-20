@@ -55,7 +55,7 @@ void main() {
 
       await t.fling(find.text('Potted plant'), const Offset(0, 250), 1500);
       await run(t, 1500);
-      expect(find.text('Tap something to find out what it is'), findsOneWidget);
+      expect(find.text('Tap anything'), findsOneWidget);
       await run(t, 3000);
     });
   }
